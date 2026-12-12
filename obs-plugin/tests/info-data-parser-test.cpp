@@ -53,7 +53,6 @@ int main()
 		      "unknown area must not fall back to a different forecast area");
 
 	const QByteArray rss = R"xml(
-<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
   <item><title>国内ニュースの見出し</title><link>https://www.nhk.or.jp/news/example.html</link><pubDate>Sat, 12 Dec 2026 10:00:00 +0900</pubDate></item>
   <item><title>経済ニュースの見出し</title><pubDate>Sat, 12 Dec 2026 09:00:00 +0900</pubDate></item>
@@ -71,7 +70,6 @@ int main()
 	}
 
 	const QByteArray atom = R"xml(
-<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry><id>eq-1</id><title>震度速報 北海道</title><updated>2026-12-12T09:59:00+09:00</updated></entry>
   <entry><id>ts-1</id><title>津波警報・注意報</title><updated>2026-12-12T09:58:00+09:00</updated></entry>
