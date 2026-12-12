@@ -2365,6 +2365,16 @@ var NicoLiveHelper = {
             }
         });
 
+        $(document).on('click', '#menu-obs-mirror', function(e){
+            e.preventDefault();
+            browser.windows.create({
+                url: 'main/obs-mirror.html',
+                width: 940,
+                height: 900,
+                title: 'OBS ニコニコミラーツール'
+            });
+        });
+
         $(document).on('click', '#menu-reset-all-data', function(e){
             e.preventDefault();
             if (window.stsen && window.stsen.resetAllData) {
