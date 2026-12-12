@@ -15,7 +15,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
@@ -23,6 +23,7 @@ target_link_libraries(
     OBS::libobs
     OBS::obs-frontend-api
     Qt6::Core
+    Qt6::Gui
     Qt6::Widgets
     Qt6::Network
 )
@@ -35,6 +36,9 @@ target_sources(
     src/info-dock.hpp
     src/info-data-service.cpp
     src/info-data-service.hpp
+    src/live-info-state.cpp
+    src/live-info-state.hpp
+    src/info-overlay-source.cpp
 )
 
 set_target_properties(
