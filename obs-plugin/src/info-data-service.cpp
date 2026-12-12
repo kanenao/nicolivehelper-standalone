@@ -1,4 +1,5 @@
 #include "info-data-service.hpp"
+#include "live-info-state.hpp"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -185,6 +186,7 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 void InfoDataService::setStatus(const QString &text)
 {
 	m_status = text;
+	liveInfoState().setServiceStatus(m_status);
 	emit serviceStatusChanged(m_status);
 }
 
@@ -254,7 +256,9 @@ void InfoDataService::refreshWeather()
 				return;
 			}
 			m_lastWeather = result + QStringLiteral("｜取得 ") +
-				QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
+				QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60)
+					.toString(QStringLiteral("HH:mm:ss"));
+			liveInfoState().setWeather(m_lastWeather);
 			emit weatherChanged(m_lastWeather);
 			setStatus(QStringLiteral("天気予報を更新しました"));
 		},
@@ -279,6 +283,7 @@ void InfoDataService::refreshNews()
 				return;
 			}
 			m_lastNews = headlines;
+			liveInfoState().setNews(m_lastNews);
 			emit newsChanged(m_lastNews);
 			setStatus(QStringLiteral("ニュースを更新しました"));
 		},
@@ -324,6 +329,7 @@ void InfoDataService::refreshAlerts()
 				while (combined->size() > 8)
 					combined->removeLast();
 				m_lastAlerts = *combined;
+				liveInfoState().setAlerts(m_lastAlerts);
 				emit alertsChanged(m_lastAlerts);
 				setStatus(QStringLiteral("気象庁の発表情報を更新しました"));
 			},
@@ -340,6 +346,7 @@ void InfoDataService::refreshAlerts()
 				while (combined->size() > 8)
 					combined->removeLast();
 				m_lastAlerts = *combined;
+				liveInfoState().setAlerts(m_lastAlerts);
 				emit alertsChanged(m_lastAlerts);
 				setStatus(QStringLiteral("気象庁の発表情報を一部更新しました"));
 			});
@@ -498,6 +505,7 @@ void InfoDataService::refreshRankings()
 				const QStringList rows = parseRankingPayload(payload, QStringLiteral("nico"), 10);
 				if (!rows.isEmpty()) {
 					m_lastNicoRanking = rows;
+					liveInfoState().setNicoRanking(m_lastNicoRanking);
 					emit nicoRankingChanged(m_lastNicoRanking);
 				} else {
 					setStatus(QStringLiteral("ニコニコランキングを解析できません。前回表示を保持しています"));
@@ -517,6 +525,7 @@ void InfoDataService::refreshRankings()
 				const QStringList rows = parseRankingPayload(payload, QStringLiteral("kick"), 10);
 				if (!rows.isEmpty()) {
 					m_lastKickRanking = rows;
+					liveInfoState().setKickRanking(m_lastKickRanking);
 					emit kickRankingChanged(m_lastKickRanking);
 				} else {
 					setStatus(QStringLiteral("Kickランキングを解析できません。前回表示を保持しています"));
@@ -542,11 +551,13 @@ void InfoDataService::refreshReviewedAi()
 			const QString status = document.object().value(QStringLiteral("status")).toString();
 			if (status == QStringLiteral("unavailable")) {
 				m_lastReviewedAi.clear();
+				liveInfoState().setReviewedAi(m_lastReviewedAi);
 				emit reviewedAiChanged(m_lastReviewedAi);
 				return;
 			}
 			const QStringList rows = parseReviewedAiPayload(payload);
 			m_lastReviewedAi = rows;
+			liveInfoState().setReviewedAi(m_lastReviewedAi);
 			emit reviewedAiChanged(m_lastReviewedAi);
 		},
 		[this](const QString &error) {
