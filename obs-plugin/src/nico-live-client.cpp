@@ -133,7 +133,16 @@ NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 
 NicoLiveClient::~NicoLiveClient()
 {
-	disconnectFromLive();
+	m_manualStop = true;
+	m_ended = true;
+	m_keepSeatTimer->stop();
+	m_reconnectTimer->stop();
+	m_messageReconnectTimer->stop();
+	abortHttpStreams();
+	if (m_watchSocket) {
+		disconnect(m_watchSocket, nullptr, this, nullptr);
+		m_watchSocket->abort();
+	}
 }
 
 void NicoLiveClient::setStatus(const QString &status)
