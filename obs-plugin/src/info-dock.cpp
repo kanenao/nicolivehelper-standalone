@@ -439,6 +439,7 @@ void KanachinInfoDock::attachNicoMediaSource(const QString &url)
 	if (m_nicoMediaSource) {
 		obs_source_update(m_nicoMediaSource, settings);
 		obs_data_release(settings);
+		obs_source_media_restart(m_nicoMediaSource);
 		m_nicoStatusLabel->setText(QStringLiteral("ニコニコ映像・音声をOBSメディアソースへ更新しました"));
 		return;
 	}
@@ -463,6 +464,7 @@ void KanachinInfoDock::attachNicoMediaSource(const QString &url)
 		return;
 	}
 	obs_source_release(currentSceneSource);
+	obs_source_media_restart(m_nicoMediaSource);
 	m_nicoStatusLabel->setText(
 		QStringLiteral("ニコニコ映像・音声を現在のOBSシーンへ追加しました（音声も含む）"));
 }

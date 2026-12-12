@@ -1,6 +1,7 @@
 #include "nico-protocol.hpp"
 
 #include <limits>
+#include <utility>
 
 namespace NicoProtocol {
 namespace {
