@@ -38,6 +38,8 @@ target_sources(
     src/info-data-service.hpp
     src/live-info-state.cpp
     src/live-info-state.hpp
+    src/program-scheduler.cpp
+    src/program-scheduler.hpp
     src/info-overlay-source.cpp
 )
 
@@ -85,4 +87,13 @@ if(BUILD_TESTING)
     )
   endif()
   add_test(NAME info-data-parser-test COMMAND info-data-parser-test)
+
+  add_executable(
+    program-scheduler-test
+    tests/program-scheduler-test.cpp
+    src/program-scheduler.cpp
+    src/program-scheduler.hpp
+  )
+  target_link_libraries(program-scheduler-test PRIVATE Qt6::Core)
+  add_test(NAME program-scheduler-test COMMAND program-scheduler-test)
 endif()

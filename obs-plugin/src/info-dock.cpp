@@ -3,19 +3,43 @@
 #include "info-data-service.hpp"
 #include "live-info-state.hpp"
 
+#include <obs-frontend-api.h>
+#include <obs.h>
+
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QSettings>
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <algorithm>
 
 namespace {
+bool collectObsScenes(void *opaque, obs_source_t *source)
+{
+	auto *names = static_cast<QStringList *>(opaque);
+	if (names && source && obs_source_is_scene(source)) {
+		const char *name = obs_source_get_name(source);
+		if (name && *name)
+			names->append(QString::fromUtf8(name));
+	}
+	return true;
+}
+
 QLabel *makeSectionLabel(const QString &text, QWidget *parent)
 {
 	auto *label = new QLabel(text, parent);
@@ -101,6 +125,66 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	settingsLayout->addWidget(applyButton);
 	root->addWidget(settingsBox);
 
+	auto *programBox = new QGroupBox(QStringLiteral("24時間自動番組制御"), this);
+	auto *programLayout = new QVBoxLayout(programBox);
+	auto *sceneRow = new QHBoxLayout();
+	m_programSceneSelector = new QComboBox(programBox);
+	auto *refreshScenesButton = new QPushButton(QStringLiteral("シーン再取得"), programBox);
+	m_programDurationSpin = new QSpinBox(programBox);
+	m_programDurationSpin->setRange(1, 1440);
+	m_programDurationSpin->setValue(30);
+	m_programDurationSpin->setSuffix(QStringLiteral(" 分"));
+	auto *addSceneButton = new QPushButton(QStringLiteral("番組に追加"), programBox);
+	sceneRow->addWidget(m_programSceneSelector, 1);
+	sceneRow->addWidget(refreshScenesButton);
+	programLayout->addLayout(sceneRow);
+
+	auto *durationRow = new QHBoxLayout();
+	durationRow->addWidget(new QLabel(QStringLiteral("表示時間"), programBox));
+	durationRow->addWidget(m_programDurationSpin);
+	durationRow->addWidget(addSceneButton);
+	programLayout->addLayout(durationRow);
+
+	m_programPlaylist = new QListWidget(programBox);
+	m_programPlaylist->setMaximumHeight(120);
+	programLayout->addWidget(m_programPlaylist);
+	auto *playlistRow = new QHBoxLayout();
+	auto *removeSceneButton = new QPushButton(QStringLiteral("選択項目を削除"), programBox);
+	playlistRow->addWidget(removeSceneButton);
+	playlistRow->addStretch(1);
+	programLayout->addLayout(playlistRow);
+
+	auto *emergencyRow = new QHBoxLayout();
+	m_emergencySceneSelector = new QComboBox(programBox);
+	m_emergencySceneSelector->addItem(QStringLiteral("速報シーン未設定"), QString());
+	m_emergencyDurationSpin = new QSpinBox(programBox);
+	m_emergencyDurationSpin->setRange(1, 60);
+	m_emergencyDurationSpin->setValue(3);
+	m_emergencyDurationSpin->setSuffix(QStringLiteral(" 分"));
+	emergencyRow->addWidget(new QLabel(QStringLiteral("速報時の割り込みシーン"), programBox));
+	emergencyRow->addWidget(m_emergencySceneSelector, 1);
+	emergencyRow->addWidget(m_emergencyDurationSpin);
+	programLayout->addLayout(emergencyRow);
+
+	m_autoStartOnStreaming = new QCheckBox(
+		QStringLiteral("OBS配信開始時に番組ローテーションを自動開始"), programBox);
+	m_autoStartOnStreaming->setChecked(true);
+	programLayout->addWidget(m_autoStartOnStreaming);
+
+	auto *programControlRow = new QHBoxLayout();
+	m_programStartButton = new QPushButton(QStringLiteral("自動番組を開始"), programBox);
+	m_programStopButton = new QPushButton(QStringLiteral("停止"), programBox);
+	m_programStopButton->setEnabled(false);
+	programControlRow->addWidget(m_programStartButton);
+	programControlRow->addWidget(m_programStopButton);
+	programLayout->addLayout(programControlRow);
+
+	m_programStatusLabel = makeSectionLabel(
+		QStringLiteral("番組ローテーション：停止中"), programBox);
+	m_programStatusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #738397;"));
+	programLayout->addWidget(m_programStatusLabel);
+	root->addWidget(programBox);
+
 	auto *controlRow = new QHBoxLayout();
 	m_startButton = new QPushButton(QStringLiteral("情報取得を開始"), this);
 	m_stopButton = new QPushButton(QStringLiteral("停止"), this);
@@ -174,6 +258,31 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text(),
 				 m_rankingApiEdit->text());
 
+	refreshSceneChoices();
+	loadProgramSettings();
+
+	connect(refreshScenesButton, &QPushButton::clicked, this, [this]() {
+		refreshSceneChoices();
+	});
+	connect(addSceneButton, &QPushButton::clicked, this, [this]() {
+		addProgramScene();
+	});
+	connect(removeSceneButton, &QPushButton::clicked, this, [this]() {
+		removeProgramScene();
+	});
+	connect(m_programStartButton, &QPushButton::clicked, this, [this]() {
+		startProgram();
+	});
+	connect(m_programStopButton, &QPushButton::clicked, this, [this]() {
+		stopProgram();
+	});
+	connect(m_autoStartOnStreaming, &QCheckBox::toggled, this, [this](bool) {
+		saveProgramSettings();
+	});
+	m_programTimer = new QTimer(this);
+	m_programTimer->setInterval(1000);
+	connect(m_programTimer, &QTimer::timeout, this, &KanachinInfoDock::updateProgramState);
+
 	connect(applyButton, &QPushButton::clicked, this, [this]() {
 		applySettings();
 	});
@@ -202,6 +311,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 			m_alertsLabel->setText(items.isEmpty()
 				? QStringLiteral("現在、対象となる速報はありません（取得済み）")
 				: items.join(QStringLiteral("\n")));
+			handleAlerts(items);
 		});
 	connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
 		[this](const QString &text) {
@@ -258,9 +368,222 @@ void KanachinInfoDock::applySettings()
 	m_serviceStatusLabel->setText(QStringLiteral("状態：設定を保存しました"));
 }
 
+
+void KanachinInfoDock::refreshSceneChoices()
+{
+	const QString selectedProgramScene = m_programSceneSelector->currentData().toString();
+	const QString selectedEmergencyScene = m_emergencySceneSelector->currentData().toString();
+	QStringList scenes;
+	obs_enum_sources(collectObsScenes, &scenes);
+	scenes.removeDuplicates();
+	std::sort(scenes.begin(), scenes.end(), [](const QString &left, const QString &right) {
+		return left.compare(right, Qt::CaseInsensitive) < 0;
+	});
+
+	m_programSceneSelector->clear();
+	m_emergencySceneSelector->clear();
+	m_emergencySceneSelector->addItem(QStringLiteral("速報シーン未設定"), QString());
+	for (const QString &scene : scenes) {
+		m_programSceneSelector->addItem(scene, scene);
+		m_emergencySceneSelector->addItem(scene, scene);
+	}
+
+	const int programIndex = m_programSceneSelector->findData(selectedProgramScene);
+	if (programIndex >= 0)
+		m_programSceneSelector->setCurrentIndex(programIndex);
+	const int emergencyIndex = m_emergencySceneSelector->findData(selectedEmergencyScene);
+	if (emergencyIndex >= 0)
+		m_emergencySceneSelector->setCurrentIndex(emergencyIndex);
+}
+
+void KanachinInfoDock::addProgramScene()
+{
+	const QString sceneName = m_programSceneSelector->currentData().toString();
+	if (sceneName.isEmpty()) {
+		m_programStatusLabel->setText(QStringLiteral("番組に追加するOBSシーンを選択してください"));
+		return;
+	}
+
+	const int minutes = m_programDurationSpin->value();
+	auto *item = new QListWidgetItem(
+		QStringLiteral("%1｜%2分").arg(sceneName).arg(minutes), m_programPlaylist);
+	item->setData(Qt::UserRole, sceneName);
+	item->setData(Qt::UserRole + 1, minutes * 60);
+	saveProgramSettings();
+}
+
+void KanachinInfoDock::removeProgramScene()
+{
+	const int row = m_programPlaylist->currentRow();
+	if (row < 0)
+		return;
+	delete m_programPlaylist->takeItem(row);
+	saveProgramSettings();
+}
+
+void KanachinInfoDock::saveProgramSettings()
+{
+	QVariantList playlist;
+	for (int index = 0; index < m_programPlaylist->count(); ++index) {
+		const QListWidgetItem *item = m_programPlaylist->item(index);
+		QVariantMap row;
+		row.insert(QStringLiteral("scene"), item->data(Qt::UserRole).toString());
+		row.insert(QStringLiteral("durationSeconds"), item->data(Qt::UserRole + 1).toInt());
+		playlist.append(row);
+	}
+
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	settings.setValue(QStringLiteral("program/playlist"), playlist);
+	settings.setValue(QStringLiteral("program/emergencyScene"),
+			  m_emergencySceneSelector->currentData().toString());
+	settings.setValue(QStringLiteral("program/emergencyDurationMinutes"),
+			  m_emergencyDurationSpin->value());
+	settings.setValue(QStringLiteral("program/autoStartOnStreaming"),
+			  m_autoStartOnStreaming->isChecked());
+	settings.sync();
+}
+
+void KanachinInfoDock::loadProgramSettings()
+{
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	const QVariantList savedPlaylist = settings.value(QStringLiteral("program/playlist")).toList();
+	for (const QVariant &entry : savedPlaylist) {
+		const QVariantMap row = entry.toMap();
+		const QString sceneName = row.value(QStringLiteral("scene")).toString().trimmed();
+		const int durationSeconds = row.value(QStringLiteral("durationSeconds")).toInt();
+		if (sceneName.isEmpty() || durationSeconds < 60 || durationSeconds > 86400)
+			continue;
+		auto *item = new QListWidgetItem(
+			QStringLiteral("%1｜%2分").arg(sceneName).arg(durationSeconds / 60),
+			m_programPlaylist);
+		item->setData(Qt::UserRole, sceneName);
+		item->setData(Qt::UserRole + 1, durationSeconds);
+	}
+
+	const QString emergencyScene = settings.value(
+		QStringLiteral("program/emergencyScene")).toString();
+	const int emergencyIndex = m_emergencySceneSelector->findData(emergencyScene);
+	if (emergencyIndex >= 0)
+		m_emergencySceneSelector->setCurrentIndex(emergencyIndex);
+	m_emergencyDurationSpin->setValue(settings.value(
+		QStringLiteral("program/emergencyDurationMinutes"), 3).toInt());
+	m_autoStartOnStreaming->setChecked(settings.value(
+		QStringLiteral("program/autoStartOnStreaming"), true).toBool());
+}
+
+void KanachinInfoDock::startProgram()
+{
+	QVector<ProgramSlot> slots;
+	for (int index = 0; index < m_programPlaylist->count(); ++index) {
+		const QListWidgetItem *item = m_programPlaylist->item(index);
+		slots.append({item->data(Qt::UserRole).toString(),
+			      item->data(Qt::UserRole + 1).toInt()});
+	}
+
+	QString error;
+	if (!m_programScheduler.start(slots, QDateTime::currentDateTime(), &error)) {
+		m_programStatusLabel->setText(QStringLiteral("開始できません：%1").arg(error));
+		return;
+	}
+
+	m_lastAppliedScene.clear();
+	m_programTimer->start();
+	m_programStartButton->setEnabled(false);
+	m_programStopButton->setEnabled(true);
+	m_lastAlertSignature.clear();
+	handleAlerts(liveInfoState().snapshot().alerts);
+	updateProgramState();
+	saveProgramSettings();
+}
+
+void KanachinInfoDock::stopProgram()
+{
+	m_programTimer->stop();
+	m_programScheduler.stop();
+	m_lastAppliedScene.clear();
+	m_programStartButton->setEnabled(true);
+	m_programStopButton->setEnabled(false);
+	m_programStatusLabel->setText(QStringLiteral("番組ローテーション：停止中"));
+}
+
+bool KanachinInfoDock::applyScene(const QString &sceneName)
+{
+	const QByteArray encodedName = sceneName.toUtf8();
+	obs_source_t *scene = obs_get_source_by_name(encodedName.constData());
+	if (!scene)
+		return false;
+	if (!obs_source_is_scene(scene)) {
+		obs_source_release(scene);
+		return false;
+	}
+	obs_frontend_set_current_scene(scene);
+	obs_source_release(scene);
+	return true;
+}
+
+void KanachinInfoDock::updateProgramState()
+{
+	const ProgramScheduleState state =
+		m_programScheduler.stateAt(QDateTime::currentDateTime());
+	if (!state.valid)
+		return;
+
+	if (state.sceneName != m_lastAppliedScene) {
+		if (!applyScene(state.sceneName)) {
+			m_programStatusLabel->setText(
+				QStringLiteral("OBSシーンが見つかりません：%1").arg(state.sceneName));
+			return;
+		}
+		m_lastAppliedScene = state.sceneName;
+	}
+
+	const QString mode = state.emergency
+		? QStringLiteral("速報割り込み中")
+		: QStringLiteral("自動番組運転中");
+	m_programStatusLabel->setText(
+		QStringLiteral("%1｜%2｜次の切替まで %3 秒")
+			.arg(mode, state.sceneName).arg(state.remainingSeconds));
+}
+
+void KanachinInfoDock::handleAlerts(const QStringList &items)
+{
+	if (items.isEmpty()) {
+		m_lastAlertSignature.clear();
+		return;
+	}
+
+	const QString signature = items.join(QStringLiteral("\n"));
+	if (signature == m_lastAlertSignature)
+		return;
+	m_lastAlertSignature = signature;
+
+	if (!m_programScheduler.isRunning())
+		return;
+
+	const QString emergencyScene = m_emergencySceneSelector->currentData().toString();
+	if (emergencyScene.isEmpty()) {
+		m_programStatusLabel->setText(
+			QStringLiteral("気象庁速報を受信：速報テロップに表示中（割り込みシーン未設定）"));
+		return;
+	}
+
+	QString error;
+	const int durationSeconds = m_emergencyDurationSpin->value() * 60;
+	if (!m_programScheduler.setEmergencyOverride(
+		    emergencyScene, durationSeconds, QDateTime::currentDateTime(), &error)) {
+		m_programStatusLabel->setText(QStringLiteral("速報割り込みを設定できません：%1").arg(error));
+		return;
+	}
+	updateProgramState();
+}
+
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
+	if (streaming && m_autoStartOnStreaming && m_autoStartOnStreaming->isChecked()
+	    && !m_programScheduler.isRunning()) {
+		startProgram();
+	}
 	if (!m_streamingLabel)
 		return;
 
