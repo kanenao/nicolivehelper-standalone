@@ -164,6 +164,7 @@ QString programLabel(BroadcastProgram::Mode mode)
     case BroadcastProgram::Weather: return QStringLiteral("WEATHER｜天気");
     case BroadcastProgram::News: return QStringLiteral("NEWS｜ニュース");
     case BroadcastProgram::Ranking: return QStringLiteral("LIVE NEWS｜AI配信情報");
+    case BroadcastProgram::GiftEvent: return QStringLiteral("LIVE EVENT｜公式ギフト実況");
     case BroadcastProgram::Bulletins: return QStringLiteral("防災｜気象庁発表");
     default: return QStringLiteral("総合情報");
     }
@@ -192,7 +193,9 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     const qint64 seconds = nowMs / 1000;
     const bool automatic = selected == Auto || selected == Station;
     const Slot slot = selected == Station ? stationSlotAt(seconds) : slotAt(seconds);
-    const Mode mode = automatic ? slot.mode : selected;
+    const Mode baseMode = automatic ? slot.mode : selected;
+    const Mode mode = baseMode == Ranking && !state.officialGifts.isEmpty() && (seconds / 30) % 2 == 0
+        ? GiftEvent : baseMode;
     const QColor navy(QStringLiteral("#102b49")), blue(QStringLiteral("#146aa3")), pale(QStringLiteral("#eaf1f7"));
     const QColor ink(QStringLiteral("#162d45")), white(Qt::white);
     QImage image(kOverlayWidth, kOverlayHeight, QImage::Format_ARGB32);
@@ -221,6 +224,45 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
         broadcastText(p, QRect(78, 255, 1178, 90), index >= 0 ? QStringLiteral("HEADLINE %1 / %2").arg(index + 1).arg(state.news.size()) : QStringLiteral("NEWS HEADLINE"), 38, blue, true);
         broadcastText(p, QRect(78, 360, 1178, 395), index >= 0 ? state.news.at(index) : QStringLiteral("ニュース取得待ち"), 65, ink, true);
         broadcastText(p, QRect(78, 772, 1178, 55), QStringLiteral("設定済みニュースRSSの見出し・掲載時刻"), 25, blue);
+    } else if (mode == GiftEvent) {
+        const int count = static_cast<int>(state.officialGifts.size());
+        if (count == 0) {
+            broadcastText(p, QRect(72, 280, 1180, 350), QStringLiteral("開催中の確認済み公式ギフト順位データを取得できません"), 48, ink, true);
+        } else {
+            QStringList keys;
+            for (const auto &row : state.officialGifts)
+                if (!keys.contains(row.key)) keys.append(row.key);
+            const QString key = keys.at(headlineIndex(seconds, static_cast<int>(keys.size())));
+            QList<OfficialGiftStanding> group;
+            for (const auto &row : state.officialGifts)
+                if (row.key == key) group.append(row);
+            const auto &first = group.first();
+            broadcastText(p, QRect(72, 230, 1180, 83), first.event, 42, ink, true);
+            const int shown = std::min(5, static_cast<int>(group.size()));
+            for (int i = 0; i < shown; ++i) {
+                const auto &row = group.at(i);
+                const int y = 326 + i * 72;
+                const QString movement = row.previousRank <= 0 ? QStringLiteral("比較なし")
+                    : row.previousRank == row.rank ? QStringLiteral("KEEP")
+                    : QStringLiteral("%1 %2").arg(row.previousRank > row.rank ? QStringLiteral("UP") : QStringLiteral("DOWN")).arg(std::abs(row.previousRank - row.rank));
+                p.fillRect(QRect(72, y, 1158, 64), QColor("#e8f0f7"));
+                broadcastText(p, QRect(84, y, 90, 64), QStringLiteral("%1位").arg(row.rank), 31, blue, true);
+                broadcastText(p, QRect(184, y, 640, 64), row.name, 31, ink, true);
+                broadcastText(p, QRect(830, y, 260, 64), QStringLiteral("%1 pt").arg(row.points), 28, ink, true);
+                broadcastText(p, QRect(1090, y, 138, 64), movement, 25, blue, true);
+            }
+            const auto &focus = group.at(headlineIndex(seconds, shown));
+            QString commentary = QStringLiteral("%1は現在%2位、%3ポイントです。").arg(focus.name).arg(focus.rank).arg(focus.points);
+            if (focus.previousRank > 0 && focus.previousRank != focus.rank)
+                commentary += QStringLiteral(" 前回観測%1位から%2位。").arg(focus.previousRank).arg(focus.rank);
+            if (focus.previousPoints >= 0 && focus.points > focus.previousPoints)
+                commentary += QStringLiteral(" 前回比＋%1 pt。").arg(focus.points - focus.previousPoints);
+            if (first.rank == 1 && group.size() >= 2 && group.at(1).rank == 2
+                && group.at(1).observedAt == first.observedAt && first.points >= group.at(1).points)
+                commentary += QStringLiteral(" 1位と2位の差は%1 pt。").arg(first.points - group.at(1).points);
+            broadcastText(p, QRect(72, 697, 1180, 112), commentary, 30, ink, true);
+            broadcastText(p, QRect(72, 812, 1180, 33), QStringLiteral("自動実況（数値テンプレート）｜公式順位の観測値・取得 %1 JST").arg(QDateTime::fromMSecsSinceEpoch(focus.observedAt, QTimeZone::utc()).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("HH:mm:ss"))), 22, blue);
+        }
     } else if (mode == Ranking) {
         // The current public API contains approved reviews, not the unpublished newspaper/news drafts.
         const int count = static_cast<int>(state.reviewedAiItems.size());
@@ -331,6 +373,7 @@ obs_properties_t *overlayProperties(void *)
 	obs_property_list_add_int(mode, "AI配信情報・ランキング番組", BroadcastProgram::Ranking);
 	obs_property_list_add_int(mode, "防災・気象庁発表", BroadcastProgram::Bulletins);
 	obs_property_list_add_int(mode, "24時間無人放送局（JST・15分編成）", BroadcastProgram::Station);
+	obs_property_list_add_int(mode, "公式ギフトイベント実況（開催中）", BroadcastProgram::GiftEvent);
 	return properties;
 }
 

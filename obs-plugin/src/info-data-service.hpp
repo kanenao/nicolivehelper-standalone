@@ -31,6 +31,8 @@ public:
 	static QStringList parseRankingPayload(const QByteArray &payload, const QString &platform, int limit = 10);
 	static QStringList parseReviewedAiPayload(const QByteArray &payload, QList<ReviewedAiItem> *items = nullptr, qint64 *expiresAt = nullptr);
 
+static QList<OfficialGiftStanding> parseOfficialGiftPayload(const QByteArray &payload, qint64 now, qint64 *expiry = nullptr);
+
 signals:
 	void weatherChanged(const QString &text);
 	void newsChanged(const QStringList &headlines);
@@ -51,6 +53,7 @@ private:
 	void refreshRankings();
 	void refreshReviewedAi();
 	void clearReviewedAi();
+	void refreshOfficialGifts();
 	void setStatus(const QString &text);
 
 	QNetworkAccessManager m_network;
@@ -59,6 +62,8 @@ private:
 	QTimer m_alertTimer;
 	QTimer m_rankingTimer;
 	QTimer m_reviewedAiTimer;
+	QTimer m_officialGiftTimer;
+	bool m_officialGiftPending = false;
 	QTimer m_reviewedAiExpiryTimer;
 	quint64 m_reviewedAiGeneration = 0;
 	QString m_areaCode = QStringLiteral("270000");

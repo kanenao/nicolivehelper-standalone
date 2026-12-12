@@ -163,8 +163,35 @@ int main()
 	ok &= require(InfoDataService::parseReviewedAiPayload(
 			      QJsonDocument(unreviewedDocument).toJson(QJsonDocument::Compact)).isEmpty(),
 		      "unreviewed AI output must never be displayed");
-		if (!ok)
-		return 1;
+    const QJsonObject giftRow{
+        {"key", "fixture-giftevent"}, {"title", "公式ギフトイベント（テスト）"},
+        {"userId", "123"}, {"name", "テスト配信者"}, {"rank", 1}, {"points", 1200},
+        {"metric", "gift"}, {"scope", "event"}, {"period", "active"}, {"stale", false},
+        {"at", static_cast<double>(now - 1000)}, {"priorRank", 3}, {"priorPoints", 800},
+        {"priorAt", static_cast<double>(now - 31000)}
+    };
+    const auto giftPayload = [&](const QJsonObject &row, const QString &status = QStringLiteral("ok")) {
+        return QJsonDocument(QJsonObject{{"status", status}, {"checkedAt", static_cast<double>(now - 1000)},
+            {"eventNews", QJsonObject{{"latestStandings", QJsonArray{row}}}}}).toJson();
+    };
+    qint64 giftExpiry = 0;
+    const auto gifts = InfoDataService::parseOfficialGiftPayload(giftPayload(giftRow), now, &giftExpiry);
+    ok &= require(gifts.size() == 1 && gifts.first().previousRank == 3 && gifts.first().points == 1200,
+        "active official gift event standing and observed comparison");
+    QJsonObject endedGift = giftRow;
+    endedGift.insert("period", "ended");
+    ok &= require(InfoDataService::parseOfficialGiftPayload(giftPayload(endedGift), now).isEmpty(),
+        "ended events must not trigger commentary");
+    QJsonObject unknownGift = giftRow;
+    unknownGift.insert("period", "unknown");
+    ok &= require(InfoDataService::parseOfficialGiftPayload(giftPayload(unknownGift), now).isEmpty(),
+        "unknown event period must not trigger commentary");
+    ok &= require(InfoDataService::parseOfficialGiftPayload(giftPayload(giftRow, QStringLiteral("stale")), now).isEmpty(),
+        "stale feed must not trigger commentary");
+    testState.setOfficialGifts(gifts, now - 1);
+    ok &= require(testState.snapshot().officialGifts.isEmpty(), "expired gift commentary must be cleared");
+    if (!ok)
+        return 1;
 
 	qInfo() << "PASS: JMA, RSS, ranking and reviewed AI parsers";
 	return 0;

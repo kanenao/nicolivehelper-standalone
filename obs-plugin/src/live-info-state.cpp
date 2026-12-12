@@ -41,6 +41,13 @@ void LiveInfoState::setReviewedAi(const QStringList &value, const QList<Reviewed
 	m_state.reviewedAiExpiresAt = expiresAt;
 }
 
+void LiveInfoState::setOfficialGifts(const QList<OfficialGiftStanding> &items, qint64 expiresAt)
+{
+    QMutexLocker lock(&m_mutex);
+    m_state.officialGifts = items;
+    m_state.officialGiftsExpiresAt = expiresAt;
+}
+
 void LiveInfoState::setComments(const QStringList &value)
 {
 	QMutexLocker lock(&m_mutex);
@@ -67,6 +74,8 @@ LiveInfoSnapshot LiveInfoState::snapshot() const
 		result.reviewedAi.clear();
 		result.reviewedAiItems.clear();
 	}
+	if (result.officialGiftsExpiresAt <= QDateTime::currentMSecsSinceEpoch())
+		result.officialGifts.clear();
 	return result;
 }
 

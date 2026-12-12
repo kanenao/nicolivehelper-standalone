@@ -112,6 +112,8 @@ InfoDataService::InfoDataService(QObject *parent)
 	m_alertTimer.setInterval(60 * 1000);
 	m_rankingTimer.setInterval(10 * 1000);
 	m_reviewedAiTimer.setInterval(30 * 1000);
+	m_officialGiftTimer.setInterval(60 * 1000);
+	connect(&m_officialGiftTimer, &QTimer::timeout, this, &InfoDataService::refreshOfficialGifts);
 	m_reviewedAiExpiryTimer.setSingleShot(true);
 	connect(&m_reviewedAiExpiryTimer, &QTimer::timeout, this, &InfoDataService::clearReviewedAi);
 
@@ -133,6 +135,8 @@ void InfoDataService::start()
 	m_alertTimer.start();
 	m_rankingTimer.start();
 	m_reviewedAiTimer.start();
+	m_officialGiftTimer.start();
+	refreshOfficialGifts();
 	setStatus(QStringLiteral("情報取得を開始しました"));
 	refreshWeather();
 	refreshNews();
@@ -152,6 +156,8 @@ void InfoDataService::stop()
 	m_alertTimer.stop();
 	m_rankingTimer.stop();
 	m_reviewedAiTimer.stop();
+	m_officialGiftTimer.stop();
+	liveInfoState().setOfficialGifts({});
 	++m_reviewedAiGeneration;
 	clearReviewedAi();
 	setStatus(QStringLiteral("情報取得を停止中"));
@@ -181,6 +187,7 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 		if (nextBase != m_rankingApiBaseUrl) {
 			++m_reviewedAiGeneration;
 			clearReviewedAi();
+			liveInfoState().setOfficialGifts({});
 			m_rankingApiBaseUrl = nextBase;
 		}
 	}
@@ -559,6 +566,101 @@ void InfoDataService::refreshRankings()
 				setStatus(QStringLiteral("Kickランキング更新失敗。前回表示を保持しています: %1").arg(error));
 			});
 	}
+}
+
+QList<OfficialGiftStanding> InfoDataService::parseOfficialGiftPayload(const QByteArray &payload, qint64 now, qint64 *expiry)
+{
+    if (expiry) *expiry = 0;
+    const QJsonDocument document = QJsonDocument::fromJson(payload);
+    const QJsonObject root = document.object();
+    const auto integer = [](const QJsonValue &v) -> qint64 {
+        const double n = v.toDouble(-1);
+        return std::isfinite(n) && n >= 0 && n <= 9007199254740991.0 && std::floor(n) == n
+            ? static_cast<qint64>(n) : -1;
+    };
+    const qint64 checked = integer(root.value(QStringLiteral("checkedAt")));
+    if (root.value(QStringLiteral("status")).toString() != QStringLiteral("ok")
+        || checked <= 0 || checked > now || now - checked > 60000)
+        return {};
+    const QJsonObject eventNews = root.value(QStringLiteral("eventNews")).toObject();
+    QSet<QString> active, ended;
+    for (const auto &v : eventNews.value(QStringLiteral("endedKeys")).toArray())
+        ended.insert(v.toString());
+    for (const auto &v : eventNews.value(QStringLiteral("events")).toArray()) {
+        const auto e = v.toObject();
+        const QString key = e.value(QStringLiteral("key")).toString();
+        if (e.value(QStringLiteral("period")).toString() == QStringLiteral("active"))
+            active.insert(key);
+        else if (e.value(QStringLiteral("period")).toString() == QStringLiteral("ended"))
+            ended.insert(key);
+    }
+    const auto latest = eventNews.value(QStringLiteral("latestStandings"));
+    const auto rows = latest.isArray() ? latest.toArray() : eventNews.value(QStringLiteral("standings")).toArray();
+    if (rows.size() > 12000) return {};
+    QList<OfficialGiftStanding> result;
+    QSet<QString> seen;
+    const QRegularExpression validKey(QStringLiteral("^[a-zA-Z0-9_-]{1,100}$"));
+    const QRegularExpression validUser(QStringLiteral("^[1-9][0-9]{0,14}$"));
+    for (const auto &v : rows) {
+        const QJsonObject row = v.toObject();
+        const QString key = row.value(QStringLiteral("key")).toString();
+        const QString uid = row.value(QStringLiteral("userId")).toString();
+        const QString identity = key + QStringLiteral("|") + uid;
+        const auto period = row.value(QStringLiteral("period")).toString();
+        const qint64 at = integer(row.value(QStringLiteral("at")));
+        const qint64 rank = integer(row.value(QStringLiteral("rank")));
+        const qint64 points = integer(row.value(QStringLiteral("points")));
+        if (!validKey.match(key).hasMatch() || !validUser.match(uid).hasMatch()
+            || seen.contains(identity) || ended.contains(key) || period == QStringLiteral("ended")
+            || (period != QStringLiteral("active") && !active.contains(key))
+            || row.value(QStringLiteral("metric")).toString() != QStringLiteral("gift")
+            || row.value(QStringLiteral("scope")).toString() != QStringLiteral("event")
+            || row.value(QStringLiteral("stale")).toBool(true) || rank < 1 || rank > 10
+            || points < 0 || at <= 0 || at > now || now - at >= 180000)
+            continue;
+        const QString name = jsonSafeText(row, QStringLiteral("name"), 100);
+        const QString title = jsonSafeText(row, QStringLiteral("title"), 100);
+        if (name.isEmpty() || title.isEmpty()) continue;
+        OfficialGiftStanding item{key, title, uid, name, static_cast<int>(rank), points, 0, -1, at, 0};
+        const qint64 priorAt = integer(row.value(QStringLiteral("priorAt")));
+        const qint64 priorRank = integer(row.value(QStringLiteral("priorRank")));
+        const qint64 priorPoints = integer(row.value(QStringLiteral("priorPoints")));
+        if (priorAt > 0 && priorAt < at && at - priorAt <= 600000 && priorRank > 0
+            && priorRank <= 100000 && priorPoints >= 0) {
+            item.previousRank = static_cast<int>(priorRank);
+            item.previousPoints = priorPoints;
+            item.priorAt = priorAt;
+        }
+        seen.insert(identity);
+        result.append(item);
+    }
+    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
+        return a.rank != b.rank ? a.rank < b.rank : a.key < b.key;
+    });
+    while (result.size() > 40) result.removeLast();
+    qint64 validUntil = checked + 90000;
+    for (const auto &row : result) validUntil = std::min(validUntil, row.observedAt + 180000);
+    if (expiry && !result.isEmpty()) *expiry = validUntil;
+    return result;
+}
+
+void InfoDataService::refreshOfficialGifts()
+{
+    if (!m_running || m_officialGiftPending) return;
+    m_officialGiftPending = true;
+    const auto generation = m_reviewedAiGeneration;
+    request(QUrl(m_rankingApiBaseUrl + QStringLiteral("/api/nico-gift-news")), 12 * 1024 * 1024,
+        [this, generation](const QByteArray &payload) {
+            m_officialGiftPending = false;
+            if (!m_running || generation != m_reviewedAiGeneration) return;
+            qint64 expiry = 0;
+            const auto items = parseOfficialGiftPayload(payload, QDateTime::currentMSecsSinceEpoch(), &expiry);
+            liveInfoState().setOfficialGifts(items, expiry);
+        },
+        [this, generation](const QString &) {
+            m_officialGiftPending = false;
+            if (m_running && generation == m_reviewedAiGeneration) liveInfoState().setOfficialGifts({});
+        });
 }
 
 void InfoDataService::clearReviewedAi()

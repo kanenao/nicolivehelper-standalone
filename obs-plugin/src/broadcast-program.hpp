@@ -2,7 +2,7 @@
 #include <cstdint>
 
 namespace BroadcastProgram {
-enum Mode { Overview = 0, Auto = 1, Weather = 2, News = 3, Ranking = 4, Bulletins = 5, Station = 6 };
+enum Mode { Overview = 0, Auto = 1, Weather = 2, News = 3, Ranking = 4, Bulletins = 5, Station = 6, GiftEvent = 7 };
 struct Slot { Mode mode; Mode next; int remaining; };
 constexpr Slot slotAt(std::int64_t seconds)
 {
@@ -41,6 +41,6 @@ constexpr int headlineIndex(std::int64_t seconds, int count)
 }
 constexpr Mode sanitize(int mode)
 {
-    return mode >= Overview && mode <= Station ? static_cast<Mode>(mode) : Overview;
+    return mode >= Overview && mode <= GiftEvent ? static_cast<Mode>(mode) : Overview;
 }
 }
