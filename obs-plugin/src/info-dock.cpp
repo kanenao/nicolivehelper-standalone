@@ -3,6 +3,7 @@
 #include "info-data-service.hpp"
 #include "live-info-state.hpp"
 #include "nico-live-client.hpp"
+#include "video-request-queue.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs.h>
@@ -10,6 +11,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -154,6 +158,54 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	nicoLayout->addWidget(m_nicoCommentsLabel);
 	root->addWidget(nicoBox);
 
+	auto *videoBox = new QGroupBox(QStringLiteral("動画リクエスト｜自動再生キュー"), this);
+	auto *videoLayout = new QVBoxLayout(videoBox);
+	videoLayout->addWidget(new QLabel(QStringLiteral("動画タイトル（空欄ならファイル名を使用）"), videoBox));
+	m_videoTitleEdit = new QLineEdit(videoBox);
+	m_videoTitleEdit->setMaxLength(80);
+	videoLayout->addWidget(m_videoTitleEdit);
+	videoLayout->addWidget(new QLabel(QStringLiteral("動画ファイル または HTTPSの直接動画URL"), videoBox));
+	auto *videoSourceRow = new QHBoxLayout();
+	m_videoSourceEdit = new QLineEdit(videoBox);
+	m_videoSourceEdit->setPlaceholderText(QStringLiteral("C:/Videos/movie.mp4 または https://cdn.example/video.mp4"));
+	auto *videoBrowseButton = new QPushButton(QStringLiteral("ファイル選択"), videoBox);
+	videoSourceRow->addWidget(m_videoSourceEdit, 1);
+	videoSourceRow->addWidget(videoBrowseButton);
+	videoLayout->addLayout(videoSourceRow);
+	auto *videoAddRow = new QHBoxLayout();
+	auto *videoAddButton = new QPushButton(QStringLiteral("リクエスト追加"), videoBox);
+	m_videoAutoNextCheck = new QCheckBox(QStringLiteral("再生終了後に次の動画を自動再生"), videoBox);
+	m_videoAutoNextCheck->setChecked(true);
+	videoAddRow->addWidget(videoAddButton);
+	videoAddRow->addWidget(m_videoAutoNextCheck, 1);
+	videoLayout->addLayout(videoAddRow);
+	m_videoQueueList = new QListWidget(videoBox);
+	m_videoQueueList->setMaximumHeight(132);
+	videoLayout->addWidget(m_videoQueueList);
+	m_videoStatusLabel = makeSectionLabel(QStringLiteral("動画キュー：待機中"), videoBox);
+	videoLayout->addWidget(m_videoStatusLabel);
+	auto *videoControlRow = new QHBoxLayout();
+	auto *videoPlayButton = new QPushButton(QStringLiteral("選択を再生"), videoBox);
+	auto *videoNextButton = new QPushButton(QStringLiteral("次の動画"), videoBox);
+	auto *videoStopButton = new QPushButton(QStringLiteral("停止"), videoBox);
+	videoControlRow->addWidget(videoPlayButton);
+	videoControlRow->addWidget(videoNextButton);
+	videoControlRow->addWidget(videoStopButton);
+	videoLayout->addLayout(videoControlRow);
+	auto *videoEditRow = new QHBoxLayout();
+	auto *videoRemoveButton = new QPushButton(QStringLiteral("選択削除"), videoBox);
+	auto *videoClearButton = new QPushButton(QStringLiteral("キュー全消去"), videoBox);
+	videoEditRow->addWidget(videoRemoveButton);
+	videoEditRow->addWidget(videoClearButton);
+	videoLayout->addLayout(videoEditRow);
+	auto *videoNotice = new QLabel(
+		QStringLiteral("現在はPC内の動画ファイルと、MP4等の直接HTTPS動画URLに対応。YouTube・ニコニコ等の視聴ページURLや、視聴者コメントからの自動受付は次段階で対応します。"),
+		videoBox);
+	videoNotice->setWordWrap(true);
+	videoNotice->setStyleSheet(QStringLiteral("color: #8a5a12; font-size: 10px;"));
+	videoLayout->addWidget(videoNotice);
+	root->addWidget(videoBox);
+
 	auto *programBox = new QGroupBox(QStringLiteral("24時間自動番組制御"), this);
 	auto *programLayout = new QVBoxLayout(programBox);
 	auto *sceneRow = new QHBoxLayout();
@@ -286,6 +338,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_dataService = new InfoDataService(this);
 	m_nicoClient = new NicoLiveClient(this);
 	m_nicoLiveIdEdit->setText(settings.value(QStringLiteral("niconico/lastLiveId")).toString());
+	loadVideoQueue();
 	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text(),
 				 m_rankingApiEdit->text());
 
@@ -317,6 +370,34 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_programTimer = new QTimer(this);
 	m_programTimer->setInterval(1000);
 	connect(m_programTimer, &QTimer::timeout, this, &KanachinInfoDock::updateProgramState);
+
+	connect(videoBrowseButton, &QPushButton::clicked, this, [this]() { chooseVideoFile(); });
+	connect(videoAddButton, &QPushButton::clicked, this, [this]() { addVideoRequest(); });
+	connect(videoPlayButton, &QPushButton::clicked, this, [this]() { playSelectedVideoRequest(); });
+	connect(videoNextButton, &QPushButton::clicked, this, [this]() { playNextVideoRequest(); });
+	connect(videoStopButton, &QPushButton::clicked, this, [this]() { stopVideoRequest(); });
+	connect(videoRemoveButton, &QPushButton::clicked, this, [this]() {
+		const int row = m_videoQueueList->currentRow();
+		if (m_videoQueue.removeAt(row)) {
+			saveVideoQueue();
+			refreshVideoQueue();
+			m_videoStatusLabel->setText(QStringLiteral("選択した動画リクエストを削除しました"));
+		}
+	});
+	connect(videoClearButton, &QPushButton::clicked, this, [this]() {
+		m_videoQueue.clear();
+		saveVideoQueue();
+		refreshVideoQueue();
+		m_videoStatusLabel->setText(QStringLiteral("待機中の動画キューを全消去しました"));
+	});
+	connect(m_videoAutoNextCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("videoRequests/autoNext"), enabled);
+		settings.sync();
+	});
+	m_videoPlaybackTimer = new QTimer(this);
+	m_videoPlaybackTimer->setInterval(750);
+	connect(m_videoPlaybackTimer, &QTimer::timeout, this, &KanachinInfoDock::updateVideoPlayback);
 
 	connect(nicoConnectButton, &QPushButton::clicked, this, [this]() {
 		const QString liveId = m_nicoLiveIdEdit->text().trimmed();
@@ -413,6 +494,8 @@ KanachinInfoDock::~KanachinInfoDock()
 {
 	if (m_nicoClient)
 		m_nicoClient->disconnectFromLive();
+	stopVideoRequest();
+	clearVideoRequestSource();
 	stopNicoMediaSource();
 	if (m_nicoMediaSource) {
 		obs_source_release(m_nicoMediaSource);
@@ -485,6 +568,216 @@ void KanachinInfoDock::stopNicoMediaSource()
 	obs_source_update(m_nicoMediaSource, settings);
 	obs_data_release(settings);
 	obs_source_media_stop(m_nicoMediaSource);
+}
+
+
+void KanachinInfoDock::chooseVideoFile()
+{
+	const QString filter = QStringLiteral(
+		"動画ファイル (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.mpg *.mpeg *.ts *.flv *.wmv *.3gp)");
+	const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("動画リクエストを選択"),
+							 QDir::homePath(), filter);
+	if (path.isEmpty())
+		return;
+	m_videoSourceEdit->setText(path);
+	if (m_videoTitleEdit->text().trimmed().isEmpty())
+		m_videoTitleEdit->setText(QFileInfo(path).completeBaseName());
+}
+
+void KanachinInfoDock::addVideoRequest()
+{
+	QString error;
+	if (!m_videoQueue.enqueue(m_videoTitleEdit->text(), m_videoSourceEdit->text(), &error)) {
+		m_videoStatusLabel->setText(QStringLiteral("追加できません：%1").arg(error));
+		return;
+	}
+	m_videoTitleEdit->clear();
+	m_videoSourceEdit->clear();
+	saveVideoQueue();
+	refreshVideoQueue();
+	m_videoStatusLabel->setText(
+		QStringLiteral("動画リクエストを追加しました（待機 %1 件）").arg(m_videoQueue.size()));
+}
+
+void KanachinInfoDock::refreshVideoQueue()
+{
+	m_videoQueueList->clear();
+	const auto &items = m_videoQueue.items();
+	for (int index = 0; index < items.size(); ++index) {
+		const VideoRequest &request = items.at(index);
+		const QString sourceType = request.localFile ? QStringLiteral("PC内")
+									 : QStringLiteral("HTTPS");
+		auto *item = new QListWidgetItem(
+			QStringLiteral("%1. %2｜%3").arg(index + 1).arg(request.title, sourceType),
+			m_videoQueueList);
+		item->setData(Qt::UserRole, index);
+	}
+}
+
+void KanachinInfoDock::saveVideoQueue()
+{
+	QVariantList saved;
+	for (const VideoRequest &request : m_videoQueue.items()) {
+		QVariantMap row;
+		row.insert(QStringLiteral("title"), request.title);
+		row.insert(QStringLiteral("source"), request.source);
+		saved.append(row);
+	}
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	settings.setValue(QStringLiteral("videoRequests/queue"), saved);
+	settings.setValue(QStringLiteral("videoRequests/autoNext"), m_videoAutoNextCheck->isChecked());
+	settings.sync();
+}
+
+void KanachinInfoDock::loadVideoQueue()
+{
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	m_videoAutoNextCheck->setChecked(settings.value(QStringLiteral("videoRequests/autoNext"), true).toBool());
+	const QVariantList saved = settings.value(QStringLiteral("videoRequests/queue")).toList();
+	for (const QVariant &entry : saved) {
+		const QVariantMap row = entry.toMap();
+		QString error;
+		m_videoQueue.enqueue(row.value(QStringLiteral("title")).toString(),
+				     row.value(QStringLiteral("source")).toString(), &error);
+	}
+	refreshVideoQueue();
+}
+
+void KanachinInfoDock::playSelectedVideoRequest()
+{
+	const int row = m_videoQueueList->currentRow();
+	if (row < 0 || !m_videoQueue.move(row, 0)) {
+		m_videoStatusLabel->setText(QStringLiteral("再生する動画をキューから選択してください"));
+		return;
+	}
+	saveVideoQueue();
+	refreshVideoQueue();
+	m_videoQueueList->setCurrentRow(0);
+	playNextVideoRequest();
+}
+
+bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
+{
+	obs_source_t *currentSceneSource = obs_frontend_get_current_scene();
+	if (!currentSceneSource) {
+		m_videoStatusLabel->setText(QStringLiteral("OBSの現在シーンを取得できません"));
+		return false;
+	}
+	const char *rawSceneName = obs_source_get_name(currentSceneSource);
+	const QString sceneName = rawSceneName ? QString::fromUtf8(rawSceneName) : QString();
+	obs_scene_t *scene = obs_scene_from_source(currentSceneSource);
+	if (!scene || sceneName.isEmpty()) {
+		obs_source_release(currentSceneSource);
+		m_videoStatusLabel->setText(QStringLiteral("OBSの現在シーンが無効です"));
+		return false;
+	}
+
+	obs_data_t *settings = obs_data_create();
+	const QByteArray input = request.source.toUtf8();
+	obs_data_set_string(settings, "input", input.constData());
+	obs_data_set_bool(settings, "is_local_file", request.localFile);
+	obs_data_set_bool(settings, "loop", false);
+	obs_data_set_bool(settings, "clear_on_media_end", false);
+	obs_data_set_bool(settings, "close_when_inactive", false);
+	obs_data_set_bool(settings, "restart_on_activate", false);
+	obs_data_set_bool(settings, "hw_decode", true);
+	obs_data_set_int(settings, "buffering_mb", 2);
+
+	if (!m_videoRequestSource) {
+		m_videoRequestSource = obs_source_create(
+			"ffmpeg_source", "KANACHIN VIDEO REQUEST PLAYER", settings, nullptr);
+	} else {
+		obs_source_update(m_videoRequestSource, settings);
+	}
+	obs_data_release(settings);
+	if (!m_videoRequestSource) {
+		obs_source_release(currentSceneSource);
+		m_videoStatusLabel->setText(QStringLiteral("OBSメディアソースを作成できません"));
+		return false;
+	}
+
+	if (!m_videoAttachedSceneNames.contains(sceneName)) {
+		if (!obs_scene_add(scene, m_videoRequestSource)) {
+			obs_source_release(currentSceneSource);
+			m_videoStatusLabel->setText(QStringLiteral("現在のシーンに動画ソースを追加できません"));
+			return false;
+		}
+		m_videoAttachedSceneNames.append(sceneName);
+	}
+	obs_source_release(currentSceneSource);
+	obs_source_media_restart(m_videoRequestSource);
+	m_currentVideoTitle = request.title;
+	m_videoIsPlaying = true;
+	m_videoPlaybackTimer->start();
+	m_videoStatusLabel->setText(QStringLiteral("再生中：%1").arg(m_currentVideoTitle));
+	return true;
+}
+
+void KanachinInfoDock::playNextVideoRequest()
+{
+	if (m_videoIsPlaying && m_videoRequestSource)
+		obs_source_media_stop(m_videoRequestSource);
+	m_videoPlaybackTimer->stop();
+	m_videoIsPlaying = false;
+
+	VideoRequest request;
+	if (!m_videoQueue.takeNext(&request)) {
+		m_videoStatusLabel->setText(QStringLiteral("動画キューは空です"));
+		saveVideoQueue();
+		refreshVideoQueue();
+		return;
+	}
+	saveVideoQueue();
+	refreshVideoQueue();
+	if (!attachVideoRequestSource(request)) {
+		QString error;
+		m_videoQueue.enqueue(request.title, request.source, &error);
+		saveVideoQueue();
+		refreshVideoQueue();
+		return;
+	}
+}
+
+void KanachinInfoDock::stopVideoRequest()
+{
+	m_videoPlaybackTimer->stop();
+	m_videoIsPlaying = false;
+	if (m_videoRequestSource)
+		obs_source_media_stop(m_videoRequestSource);
+	if (m_videoStatusLabel)
+		m_videoStatusLabel->setText(QStringLiteral("動画再生を停止しました"));
+}
+
+void KanachinInfoDock::updateVideoPlayback()
+{
+	if (!m_videoIsPlaying || !m_videoRequestSource)
+		return;
+	const obs_media_state state = obs_source_media_get_state(m_videoRequestSource);
+	if (state != OBS_MEDIA_STATE_ENDED && state != OBS_MEDIA_STATE_ERROR)
+		return;
+
+	m_videoPlaybackTimer->stop();
+	m_videoIsPlaying = false;
+	m_videoStatusLabel->setText(state == OBS_MEDIA_STATE_ENDED
+		? QStringLiteral("再生終了：%1").arg(m_currentVideoTitle)
+		: QStringLiteral("再生エラー：%1").arg(m_currentVideoTitle));
+	if (m_videoAutoNextCheck->isChecked() && !m_videoQueue.isEmpty())
+		QTimer::singleShot(500, this, [this]() { playNextVideoRequest(); });
+}
+
+void KanachinInfoDock::clearVideoRequestSource()
+{
+	if (!m_videoRequestSource)
+		return;
+	obs_source_media_stop(m_videoRequestSource);
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "input", "");
+	obs_source_update(m_videoRequestSource, settings);
+	obs_data_release(settings);
+	obs_source_media_stop(m_videoRequestSource);
+	obs_source_release(m_videoRequestSource);
+	m_videoRequestSource = nullptr;
+	m_videoAttachedSceneNames.clear();
 }
 
 void KanachinInfoDock::applySettings()

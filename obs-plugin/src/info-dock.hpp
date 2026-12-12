@@ -1,6 +1,7 @@
 #pragma once
 
 #include "program-scheduler.hpp"
+#include "video-request-queue.hpp"
 
 #include <obs.h>
 
@@ -29,6 +30,17 @@ private:
 	void applySettings();
 	void attachNicoMediaSource(const QString &url);
 	void stopNicoMediaSource();
+	void addVideoRequest();
+	void chooseVideoFile();
+	void refreshVideoQueue();
+	void saveVideoQueue();
+	void loadVideoQueue();
+	void playSelectedVideoRequest();
+	void playNextVideoRequest();
+	void stopVideoRequest();
+	void updateVideoPlayback();
+	bool attachVideoRequestSource(const VideoRequest &request);
+	void clearVideoRequestSource();
 	void refreshSceneChoices();
 	void addProgramScene();
 	void removeProgramScene();
@@ -43,6 +55,17 @@ private:
 	InfoDataService *m_dataService = nullptr;
 	NicoLiveClient *m_nicoClient = nullptr;
 	obs_source_t *m_nicoMediaSource = nullptr;
+	obs_source_t *m_videoRequestSource = nullptr;
+	VideoRequestQueue m_videoQueue;
+	QLineEdit *m_videoTitleEdit = nullptr;
+	QLineEdit *m_videoSourceEdit = nullptr;
+	QListWidget *m_videoQueueList = nullptr;
+	QLabel *m_videoStatusLabel = nullptr;
+	QCheckBox *m_videoAutoNextCheck = nullptr;
+	QTimer *m_videoPlaybackTimer = nullptr;
+	QStringList m_videoAttachedSceneNames;
+	QString m_currentVideoTitle;
+	bool m_videoIsPlaying = false;
 	QLineEdit *m_nicoLiveIdEdit = nullptr;
 	QLabel *m_nicoStatusLabel = nullptr;
 	QLabel *m_nicoCommentsLabel = nullptr;
