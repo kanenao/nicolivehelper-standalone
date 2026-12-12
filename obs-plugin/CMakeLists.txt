@@ -67,5 +67,16 @@ if(BUILD_TESTING)
       Qt6::Core
       Qt6::Network
   )
+  target_include_directories(info-data-parser-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  if(WIN32)
+    add_custom_command(
+      TARGET info-data-parser-test
+      POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_RUNTIME_DLLS:info-data-parser-test>
+        $<TARGET_FILE_DIR:info-data-parser-test>
+      COMMAND_EXPAND_LISTS
+    )
+  endif()
   add_test(NAME info-data-parser-test COMMAND info-data-parser-test)
 endif()
