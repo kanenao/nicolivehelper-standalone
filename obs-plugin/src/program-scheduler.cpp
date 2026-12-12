@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-bool ProgramScheduler::validate(const QVector<ProgramSlot> &slots, QString *error)
+bool ProgramScheduler::validate(const QVector<ProgramSlot> &entries, QString *error)
 {
 	auto fail = [error](const QString &message) {
 		if (error)
@@ -10,13 +10,13 @@ bool ProgramScheduler::validate(const QVector<ProgramSlot> &slots, QString *erro
 		return false;
 	};
 
-	if (slots.isEmpty())
+	if (entries.isEmpty())
 		return fail(QStringLiteral("番組リストにOBSシーンを1件以上追加してください"));
-	if (slots.size() > 64)
+	if (entries.size() > 64)
 		return fail(QStringLiteral("番組リストは64件以内にしてください"));
 
-	for (int index = 0; index < slots.size(); ++index) {
-		const ProgramSlot &slot = slots.at(index);
+	for (int index = 0; index < entries.size(); ++index) {
+		const ProgramSlot &slot = entries.at(index);
 		if (slot.sceneName.trimmed().isEmpty())
 			return fail(QStringLiteral("%1番目のシーン名が空です").arg(index + 1));
 		if (slot.durationSeconds < 60 || slot.durationSeconds > 86400)
@@ -26,7 +26,7 @@ bool ProgramScheduler::validate(const QVector<ProgramSlot> &slots, QString *erro
 	return true;
 }
 
-bool ProgramScheduler::start(const QVector<ProgramSlot> &slots, const QDateTime &startTime,
+bool ProgramScheduler::start(const QVector<ProgramSlot> &entries, const QDateTime &startTime,
 			     QString *error)
 {
 	if (!startTime.isValid()) {
@@ -34,10 +34,10 @@ bool ProgramScheduler::start(const QVector<ProgramSlot> &slots, const QDateTime 
 			*error = QStringLiteral("番組開始時刻が不正です");
 		return false;
 	}
-	if (!validate(slots, error))
+	if (!validate(entries, error))
 		return false;
 
-	m_slots = slots;
+	m_slots = entries;
 	m_startedAt = startTime;
 	m_emergencyScene.clear();
 	m_emergencyUntil = QDateTime();

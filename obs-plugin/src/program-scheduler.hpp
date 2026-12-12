@@ -19,7 +19,7 @@ struct ProgramScheduleState {
 
 class ProgramScheduler final {
 public:
-	bool start(const QVector<ProgramSlot> &slots, const QDateTime &startTime,
+	bool start(const QVector<ProgramSlot> &entries, const QDateTime &startTime,
 		   QString *error = nullptr);
 	void stop();
 	bool isRunning() const { return m_running; }
@@ -29,7 +29,7 @@ public:
 			  const QDateTime &now, QString *error = nullptr);
 	void clearEmergencyOverride();
 
-	static bool validate(const QVector<ProgramSlot> &slots, QString *error = nullptr);
+	static bool validate(const QVector<ProgramSlot> &entries, QString *error = nullptr);
 
 private:
 	QVector<ProgramSlot> m_slots;

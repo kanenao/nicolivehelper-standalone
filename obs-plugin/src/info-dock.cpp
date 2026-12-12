@@ -279,6 +279,10 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	connect(m_autoStartOnStreaming, &QCheckBox::toggled, this, [this](bool) {
 		saveProgramSettings();
 	});
+	connect(m_emergencySceneSelector, &QComboBox::currentTextChanged, this,
+		[this](const QString &) { saveProgramSettings(); });
+	connect(m_emergencyDurationSpin, &QSpinBox::valueChanged, this,
+		[this](int) { saveProgramSettings(); });
 	m_programTimer = new QTimer(this);
 	m_programTimer->setInterval(1000);
 	connect(m_programTimer, &QTimer::timeout, this, &KanachinInfoDock::updateProgramState);
@@ -473,15 +477,15 @@ void KanachinInfoDock::loadProgramSettings()
 
 void KanachinInfoDock::startProgram()
 {
-	QVector<ProgramSlot> slots;
+	QVector<ProgramSlot> playlistEntries;
 	for (int index = 0; index < m_programPlaylist->count(); ++index) {
 		const QListWidgetItem *item = m_programPlaylist->item(index);
-		slots.append({item->data(Qt::UserRole).toString(),
+		playlistEntries.append({item->data(Qt::UserRole).toString(),
 			      item->data(Qt::UserRole + 1).toInt()});
 	}
 
 	QString error;
-	if (!m_programScheduler.start(slots, QDateTime::currentDateTime(), &error)) {
+	if (!m_programScheduler.start(playlistEntries, QDateTime::currentDateTime(), &error)) {
 		m_programStatusLabel->setText(QStringLiteral("開始できません：%1").arg(error));
 		return;
 	}
