@@ -16,13 +16,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: obs-native-plugin-${{ github.event.pull_request.number || github.ref }}
+  group: obs-native-plugin-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   windows-x64:
     name: Build OBS plugin (Windows x64)
     runs-on: windows-2022
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
