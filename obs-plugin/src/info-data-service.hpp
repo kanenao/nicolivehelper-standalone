@@ -18,19 +18,25 @@ public:
 	void start();
 	void stop();
 	bool isRunning() const { return m_running; }
-	void configure(const QString &areaCode, const QString &newsFeedUrl);
+	void configure(const QString &areaCode, const QString &newsFeedUrl, const QString &rankingApiBaseUrl);
 
 	QString areaCode() const { return m_areaCode; }
 	QString newsFeedUrl() const { return m_newsFeedUrl; }
+	QString rankingApiBaseUrl() const { return m_rankingApiBaseUrl; }
 
 	static QString parseForecastPayload(const QByteArray &payload, const QString &areaCode);
 	static QStringList parseRssPayload(const QByteArray &payload, int limit = 5);
 	static QStringList parseJmaAtomPayload(const QByteArray &payload, int limit = 10);
+	static QStringList parseRankingPayload(const QByteArray &payload, const QString &platform, int limit = 10);
+	static QStringList parseReviewedAiPayload(const QByteArray &payload);
 
 signals:
 	void weatherChanged(const QString &text);
 	void newsChanged(const QStringList &headlines);
 	void alertsChanged(const QStringList &alerts);
+	void nicoRankingChanged(const QStringList &entries);
+	void kickRankingChanged(const QStringList &entries);
+	void reviewedAiChanged(const QStringList &entries);
 	void serviceStatusChanged(const QString &text);
 
 private:
@@ -41,20 +47,31 @@ private:
 	void refreshWeather();
 	void refreshNews();
 	void refreshAlerts();
+	void refreshRankings();
+	void refreshReviewedAi();
 	void setStatus(const QString &text);
 
 	QNetworkAccessManager m_network;
 	QTimer m_weatherTimer;
 	QTimer m_newsTimer;
 	QTimer m_alertTimer;
+	QTimer m_rankingTimer;
+	QTimer m_reviewedAiTimer;
 	QString m_areaCode = QStringLiteral("270000");
 	QString m_newsFeedUrl = QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml");
+	QString m_rankingApiBaseUrl = QStringLiteral("https://kanachin-app-collection.kanenao0224.workers.dev");
 	QStringList m_lastNews;
 	QStringList m_lastAlerts;
 	QString m_lastWeather;
 	QString m_status = QStringLiteral("停止中");
+	QStringList m_lastNicoRanking;
+	QStringList m_lastKickRanking;
+	QStringList m_lastReviewedAi;
 	bool m_running = false;
 	bool m_weatherPending = false;
 	bool m_newsPending = false;
 	bool m_alertsPending = false;
+	bool m_nicoRankingPending = false;
+	bool m_kickRankingPending = false;
+	bool m_reviewedAiPending = false;
 };
