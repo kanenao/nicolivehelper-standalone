@@ -84,6 +84,7 @@ const liveProp = {};
 let remoteServer = null;
 let lastKnownState = {};
 let mirrorPlayerWindow = null;
+let mirrorPlayerWindowTitle = '';
 const obsMirrorService = new ObsMirrorService();
 
 // メモリ上にキャッシュする Cookie リスト
@@ -694,6 +695,7 @@ async function openMirrorPlayerWindow(value) {
   const lvid = normalizeMirrorLiveId(value);
   const watchUrl = 'https://live.nicovideo.jp/watch/' + lvid;
   const title = 'NicoLive Mirror - ' + lvid;
+  mirrorPlayerWindowTitle = title;
 
   if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
     mirrorPlayerWindow.setTitle(title);
@@ -719,6 +721,12 @@ async function openMirrorPlayerWindow(value) {
     });
 
     mirrorPlayerWindow.setMenuBarVisibility(false);
+    mirrorPlayerWindow.webContents.on('page-title-updated', (event) => {
+      event.preventDefault();
+      if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
+        mirrorPlayerWindow.setTitle(mirrorPlayerWindowTitle);
+      }
+    });
     mirrorPlayerWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
       if (isAllowedNicoMirrorUrl(targetUrl)) {
         if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
@@ -732,6 +740,7 @@ async function openMirrorPlayerWindow(value) {
 
     mirrorPlayerWindow.on('closed', () => {
       mirrorPlayerWindow = null;
+      mirrorPlayerWindowTitle = '';
       obsMirrorService.setPlayerWindowTitle('');
     });
 
