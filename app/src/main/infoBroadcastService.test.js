@@ -106,6 +106,15 @@ test('ranking API frames are normalized into separate Nico and Kick streamer lis
   assert.equal(result.kick[0].viewers, 240);
   assert.equal(result.kick[0].active, 55);
   assert.equal(result.kick[0].platform, 'kick');
+
+  const stalePayload = JSON.parse(JSON.stringify(payload));
+  stalePayload.frames.nico.entries[0].nicoConcurrentEstimate.at = now - 240000;
+  stalePayload.frames.nico.entries[0].activeEstimateAt = now - 240000;
+  stalePayload.frames.kick.entries[0].activePartial = true;
+  const staleResult = InfoBroadcastService.normalizeRankings(stalePayload, now);
+  assert.equal(staleResult.nico[0].viewers, null);
+  assert.equal(staleResult.nico[0].active, null);
+  assert.equal(staleResult.kick[0].active, null);
 });
 
 test('AI news is shown only when the source is human-reviewed and unexpired', () => {
