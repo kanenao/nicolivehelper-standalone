@@ -1,6 +1,10 @@
 #include "info-data-service.hpp"
 
 #include <QDebug>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 namespace {
 bool require(bool condition, const char *message)
@@ -79,9 +83,78 @@ int main()
 		ok &= require(alerts.first().contains(QStringLiteral("発表")), "bulletin publication time should be shown");
 	}
 
-	if (!ok)
+
+	const QByteArray nicoRanking = R"json(
+{"status":"ok","fetchedAt":"2026-12-12T14:30:00Z","entries":[
+  {"id":"lv1234567","name":"テスト配信者","title":"テスト配信","visitors":1234,"comments":56,"advertising":7,"gift":8}
+]}
+)json";
+	const QStringList nicoRows =
+		InfoDataService::parseRankingPayload(nicoRanking, QStringLiteral("nico"), 10);
+	ok &= require(nicoRows.size() == 2, "Nico ranking should include header and live row");
+	if (nicoRows.size() > 1) {
+		ok &= require(nicoRows.at(1).contains(QStringLiteral("テスト配信者")),
+			      "Nico ranking should preserve Japanese broadcaster name");
+		ok &= require(nicoRows.at(1).contains(QStringLiteral("来場 1,234")),
+			      "Nico ranking should format visitor counts");
+		ok &= require(nicoRows.at(1).contains(QStringLiteral("広告 7")),
+			      "Nico ranking should include advertising points");
+	}
+
+	const QByteArray kickRanking = R"json(
+{"status":"ok","fetchedAt":"2026-12-12T14:30:00Z","entries":[
+  {"id":"test_streamer","name":"Kick配信者","title":"Kickテスト","viewers":432,"receivedComments":12,"activeUsers":34,"kicksGift":2,"giftedSubscriptions":3}
+]}
+)json";
+	const QStringList kickRows =
+		InfoDataService::parseRankingPayload(kickRanking, QStringLiteral("kick"), 10);
+	ok &= require(kickRows.size() == 2, "Kick ranking should include header and live row");
+	if (kickRows.size() > 1) {
+		ok &= require(kickRows.at(1).contains(QStringLiteral("同接 432")),
+			      "Kick ranking should include concurrent viewers");
+		ok &= require(kickRows.at(1).contains(QStringLiteral("アクティブ 34")),
+			      "Kick ranking should include active users");
+		ok &= require(kickRows.at(1).contains(QStringLiteral("KICKs 2")),
+			      "Kick ranking should include gift count");
+	}
+	ok &= require(InfoDataService::parseRankingPayload(kickRanking, QStringLiteral("unknown")).isEmpty(),
+		      "unknown ranking platform must be rejected");
+
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	const QJsonObject aiRow{
+		{QStringLiteral("platform"), QStringLiteral("nico")},
+		{QStringLiteral("id"), QStringLiteral("lv1234567")},
+		{QStringLiteral("title"), QStringLiteral("確認済み番組")},
+		{QStringLiteral("summary"), QStringLiteral("視聴者参加型の雑談番組です")},
+		{QStringLiteral("points"), 82},
+		{QStringLiteral("maxPoints"), 100},
+		{QStringLiteral("expiresAt"), static_cast<double>(now + 240000)}
+	};
+	const QJsonObject aiDocument{
+		{QStringLiteral("schema"), 1},
+		{QStringLiteral("status"), QStringLiteral("ok")},
+		{QStringLiteral("publication"), QStringLiteral("human-reviewed")},
+		{QStringLiteral("generatedAt"), static_cast<double>(now - 1000)},
+		{QStringLiteral("expiresAt"), static_cast<double>(now + 80000)},
+		{QStringLiteral("rows"), QJsonArray{aiRow}}
+	};
+	const QStringList aiRows = InfoDataService::parseReviewedAiPayload(
+		QJsonDocument(aiDocument).toJson(QJsonDocument::Compact));
+	ok &= require(aiRows.size() == 2, "reviewed AI feed should include header and approved row");
+	if (aiRows.size() > 1) {
+		ok &= require(aiRows.at(1).contains(QStringLiteral("確認済み番組")),
+			      "reviewed AI feed should preserve approved title");
+		ok &= require(aiRows.at(1).contains(QStringLiteral("AI評価 82/100")),
+			      "reviewed AI feed should include score");
+	}
+	QJsonObject unreviewedDocument = aiDocument;
+	unreviewedDocument.insert(QStringLiteral("publication"), QStringLiteral("model-generated"));
+	ok &= require(InfoDataService::parseReviewedAiPayload(
+			      QJsonDocument(unreviewedDocument).toJson(QJsonDocument::Compact)).isEmpty(),
+		      "unreviewed AI output must never be displayed");
+		if (!ok)
 		return 1;
 
-	qInfo() << "PASS: JMA forecast, RSS and disaster Atom parsers";
+	qInfo() << "PASS: JMA, RSS, ranking and reviewed AI parsers";
 	return 0;
 }
