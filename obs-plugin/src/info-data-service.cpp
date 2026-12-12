@@ -444,8 +444,6 @@ QStringList InfoDataService::parseRankingPayload(const QByteArray &payload,
 			break;
 	}
 
-	if (expiry && result.size() > 1)
-		*expiry = effectiveExpiry;
 	return result.size() > 1 ? result : QStringList{};
 }
 
@@ -518,6 +516,8 @@ QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload, Q
 			break;
 	}
 
+	if (expiry && result.size() > 1)
+		*expiry = effectiveExpiry;
 	return result.size() > 1 ? result : QStringList{};
 }
 
@@ -693,7 +693,7 @@ void InfoDataService::refreshReviewedAi()
 			}
 			m_lastReviewedAi = rows;
 			liveInfoState().setReviewedAi(rows, items, expiresAt);
-			m_reviewedAiExpiryTimer.start(static_cast<int>(qBound<qint64>(1, remaining, 90000)));
+			m_reviewedAiExpiryTimer.start(static_cast<int>(std::clamp<qint64>(remaining, 1, 90000)));
 			emit reviewedAiChanged(rows);
 		},
 		[this, generation](const QString &) {
