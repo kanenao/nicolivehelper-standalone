@@ -670,7 +670,7 @@ function createSubWindow(subUrl, options = {}) {
 }
 
 function normalizeMirrorLiveId(value) {
-  const match = String(value || '').trim().match(/lv\\d+/i);
+  const match = String(value || '').trim().match(/lv\d+/i);
   if (!match) throw new Error('lvから始まるニコニコ生放送IDまたは視聴URLを入力してください。');
   return match[0].toLowerCase();
 }
