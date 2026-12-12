@@ -140,6 +140,70 @@
         </div>
       </section>
 
+      <section class="panel">
+        <div class="section-heading">
+          <span class="step">04</span>
+          <div>
+            <h2>24時間 自動情報放送</h2>
+            <p>天気・ニュース・ニコニコ/Kick配信者情報・地震や気象速報を自動取得し、番組画面を切り替えます。</p>
+          </div>
+        </div>
+
+        <div class="obs-grid">
+          <div class="wide">
+            <label class="field-label" for="info-ranking-url">LIVE配信ランキングサーバー</label>
+            <input id="info-ranking-url" type="text" value="https://kane-nao.tail7d733c.ts.net" placeholder="https://ランキングサーバー">
+          </div>
+          <div>
+            <label class="field-label" for="info-weather-area">天気予報の地域コード</label>
+            <input id="info-weather-area" type="text" value="270000" maxlength="6" inputmode="numeric">
+          </div>
+          <div>
+            <label class="field-label" for="info-scene-seconds">番組切替間隔</label>
+            <select id="info-scene-seconds">
+              <option value="30">30秒</option>
+              <option value="45" selected>45秒</option>
+              <option value="60">1分</option>
+              <option value="90">90秒</option>
+              <option value="120">2分</option>
+            </select>
+          </div>
+          <div class="wide">
+            <label class="field-label" for="info-news-rss">ニュースRSS</label>
+            <input id="info-news-rss" type="text" value="https://www.nhk.or.jp/rss/news/cat0.xml">
+          </div>
+          <div class="wide">
+            <label class="field-label" for="info-display-mode">OBS画面の表示方式</label>
+            <select id="info-display-mode">
+              <option value="full">全画面情報番組（専用シーン向け）</option>
+              <option value="overlay">ミラー映像に重ねる（透過表示）</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="check-row"><input id="info-auto-start" type="checkbox"> アプリ起動時に自動で情報放送を開始</label>
+        <div class="button-row">
+          <button id="btn-info-start" class="button primary">24時間自動放送を開始</button>
+          <button id="btn-info-stop" class="button secondary" disabled>停止</button>
+          <button id="btn-info-refresh" class="button secondary">情報を今すぐ更新</button>
+        </div>
+        <div class="button-row">
+          <button id="btn-info-add-overlay" class="button primary" disabled>情報番組をOBSシーンに追加</button>
+          <span id="info-overlay-result" class="inline-status">OBS接続後に追加できます。</span>
+        </div>
+
+        <div class="info-status-grid">
+          <div class="info-status-card"><span>天気予報</span><strong id="info-weather-status">待機中</strong></div>
+          <div class="info-status-card"><span>ニュース</span><strong id="info-news-status">待機中</strong></div>
+          <div class="info-status-card"><span>配信者情報</span><strong id="info-streamers-status">待機中</strong></div>
+          <div class="info-status-card"><span>AIニュース</span><strong id="info-ai-status">待機中</strong></div>
+          <div class="info-status-card"><span>地震・気象速報</span><strong id="info-alerts-status">待機中</strong></div>
+          <div class="info-status-card"><span>番組画面</span><strong id="info-scene-status">待機中</strong></div>
+        </div>
+        <div id="info-broadcast-result" class="result-text">自動放送は停止中です。設定を保存して開始してください。</div>
+        <div class="notice">天気予報の初期地域は大阪（270000）です。地域コードは変更できます。地震・気象速報は気象庁の公開電文を取得し、ニュースは見出し・短い要約・出典を表示します。速報の完全な即時配信やネット障害のない稼働を保証するものではありません。</div>
+      </section>
+
       <section class="footer-note">
         <strong>ミラー時の注意</strong>
         <p>自分の放送を同じ配信シーンへ再取り込みすると、遅延した映像が戻ってループする場合があります。自分の放送はモニター用シーンで確認してください。音声ソースが追加できない環境では、OBSのデスクトップ音声またはアプリ音声キャプチャを設定してください。</p>
