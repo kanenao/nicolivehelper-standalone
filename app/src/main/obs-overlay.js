@@ -83,6 +83,9 @@
         addComment(message.comment);
       } else if (message.type === 'options') {
         applyOptions(message.options);
+      } else if (message.type === 'clear') {
+        root.replaceChildren();
+        state.active = [];
       }
     });
 
