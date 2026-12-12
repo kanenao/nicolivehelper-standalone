@@ -316,7 +316,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	auto *notice = new QLabel(
 		QStringLiteral("天気・気象庁速報・ニュース・ニコニコ/Kickランキング・確認済みAIレビューを取得して表示します。"
-			       "公開配信の映像・音声ミラーとリアルタイムコメントを試験中です。限定配信、動画リクエスト、コメント読み上げは次の工程です。"),
+			       "公開配信の映像・音声ミラーとリアルタイムコメントを試験中です。PC内動画・HTTPS直接動画URLのキュー再生を実装済みです。視聴ページURL解決とコメント読み上げは次の工程です。"),
 		this);
 	notice->setWordWrap(true);
 	notice->setStyleSheet(
