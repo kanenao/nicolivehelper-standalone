@@ -149,9 +149,8 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	root->addWidget(aiReviewBox);
 
 	auto *notice = new QLabel(
-		QStringLiteral("この段階では情報データの取得・表示を実装しています。"
-			       "OBSの番組ソースへの自動出力、24時間ローテーション、"
-			       "映像ミラー、コメント表示は次の工程で追加します。"),
+		QStringLiteral("天気・気象庁速報・ニュース・ニコニコ/Kickランキング・確認済みAIレビューを取得して表示します。"
+			       "映像番組ソース化、24時間ローテーション、映像ミラー、コメント表示は次の工程です。"),
 		this);
 	notice->setWordWrap(true);
 	notice->setStyleSheet(
