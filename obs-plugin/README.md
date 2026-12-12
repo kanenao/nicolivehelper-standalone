@@ -14,6 +14,7 @@ OBS Studioへ直接インストールする、独立したネイティブプラ�
 - 速報テロップは気象庁速報を優先し、ニュース見出しを続けて右から左へ自動スクロール
 - テロップ速度・番組タイトルはOBSソースのプロパティから変更可能
 - Windows x64向けCMakeビルド基盤
+- WebSocketはQt NetworkのQSslSocketでRFC 6455を実装し、OBS同梱QtにないQt WebSockets追加モジュールへの依存を回避
 - ニコニコの公開視聴ページから `embedded-data` 内の視聴WebSocket URLを取得
 - `startWatching`、`seat`、`ping/pong` を処理し、切断時は指数バックオフで視聴セッションを再接続
 - `messageServer` と複数 `segmentServer` のHTTPストリームを並行受信し、length-delimited protobufチャンクを解析
