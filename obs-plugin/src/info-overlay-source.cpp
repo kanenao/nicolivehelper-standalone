@@ -17,6 +17,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr uint32_t kOverlayWidth = 1920;
