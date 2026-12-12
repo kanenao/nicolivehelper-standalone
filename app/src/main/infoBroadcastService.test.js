@@ -102,7 +102,7 @@ test('ranking API frames are normalized into separate Nico and Kick streamer lis
   assert.equal(result.nico[0].active, 42);
   assert.equal(result.kick[0].viewers, 240);
   assert.equal(result.kick[0].active, 55);
-  assert.equal(result.kick[0].platform, undefined);
+  assert.equal(result.kick[0].platform, 'kick');
 });
 
 test('AI news is shown only when the source is human-reviewed and unexpired', () => {
