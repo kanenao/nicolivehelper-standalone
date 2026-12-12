@@ -3,13 +3,13 @@ const assert = require('node:assert/strict');
 const InfoBroadcastService = require('./infoBroadcastService');
 
 test('RSS headlines are parsed as short attributed items', () => {
-  const xml = \`<?xml version="1.0"?><rss><channel><item>
+  const xml = `<?xml version="1.0"?><rss><channel><item>
     <title><![CDATA[国内ニュースの見出し]]></title>
     <link>https://www.nhk.or.jp/news/example.html</link>
     <description><![CDATA[短い要約です。]]></description>
     <guid>news-001</guid>
     <pubDate>Sat, 12 Dec 2026 10:00:00 +0900</pubDate>
-  </item></channel></rss>\`;
+  </item></channel></rss>`;
   const rows = InfoBroadcastService.parseRssFeed(xml, 'NHK');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].title, '国内ニュースの見出し');
@@ -21,12 +21,12 @@ test('RSS headlines are parsed as short attributed items', () => {
 
 test('JMA Atom entries classify earthquake, tsunami and weather bulletins', () => {
   const now = Date.parse('2026-12-12T10:00:00+09:00');
-  const xml = \`<feed>
+  const xml = `<feed>
     <entry><id>eq-1</id><title>震度速報 北海道</title><updated>2026-12-12T09:59:00+09:00</updated><link href="https://www.data.jma.go.jp/eq/1"/></entry>
     <entry><id>ts-1</id><title>津波注意報</title><updated>2026-12-12T09:58:00+09:00</updated><link href="https://www.data.jma.go.jp/ts/1"/></entry>
     <entry><id>wa-1</id><title>大雨警報</title><updated>2026-12-12T09:57:00+09:00</updated></entry>
     <entry><id>old-1</id><title>地震情報</title><updated>2026-12-12T08:00:00+09:00</updated></entry>
-  </feed>\`;
+  </feed>`;
   const rows = InfoBroadcastService.parseAtomFeed(xml, 'warning', now);
   assert.deepEqual(rows.map(row => row.type).sort(), ['earthquake', 'tsunami', 'weather']);
   assert.equal(rows.find(row => row.id === 'ts-1').source, '気象庁');
