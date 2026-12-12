@@ -61,11 +61,14 @@ int main()
 )xml";
 	std::fprintf(stderr, "Checking RSS parser\\n"); std::fflush(stderr);
 	const QStringList headlines = InfoDataService::parseRssPayload(rss, 5);
+	std::fprintf(stderr, "RSS headline count: %d\\n", headlines.size()); std::fflush(stderr);
 	ok &= require(headlines.size() == 2, "RSS should return both valid headlines");
-	ok &= require(headlines.first().contains(QStringLiteral("国内ニュースの見出し")),
-		      "RSS headline title should be preserved");
-	ok &= require(headlines.first().contains(QStringLiteral("Sat, 12 Dec")),
-		      "RSS publication time should be preserved");
+	if (!headlines.isEmpty()) {
+		ok &= require(headlines.first().contains(QStringLiteral("国内ニュースの見出し")),
+			      "RSS headline title should be preserved");
+		ok &= require(headlines.first().contains(QStringLiteral("Sat, 12 Dec")),
+			      "RSS publication time should be preserved");
+	}
 
 	const QByteArray atom = R"xml(
 <?xml version="1.0" encoding="UTF-8"?>
@@ -77,10 +80,13 @@ int main()
 )xml";
 	std::fprintf(stderr, "Checking JMA Atom parser\\n"); std::fflush(stderr);
 	const QStringList alerts = InfoDataService::parseJmaAtomPayload(atom, 10);
+	std::fprintf(stderr, "JMA alert count: %d\\n", alerts.size()); std::fflush(stderr);
 	ok &= require(alerts.size() == 2, "JMA parser should filter to relevant disaster bulletins");
-	ok &= require(alerts.first().contains(QStringLiteral("震度速報")), "earthquake bulletin should be retained");
-	ok &= require(alerts.last().contains(QStringLiteral("津波")), "tsunami bulletin should be retained");
-	ok &= require(alerts.first().contains(QStringLiteral("発表")), "bulletin publication time should be shown");
+	if (!alerts.isEmpty()) {
+		ok &= require(alerts.first().contains(QStringLiteral("震度速報")), "earthquake bulletin should be retained");
+		ok &= require(alerts.last().contains(QStringLiteral("津波")), "tsunami bulletin should be retained");
+		ok &= require(alerts.first().contains(QStringLiteral("発表")), "bulletin publication time should be shown");
+	}
 
 	if (!ok)
 		return 1;
