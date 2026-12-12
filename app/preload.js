@@ -224,7 +224,14 @@ const stsenApi = {
   addCommentOverlay: (options) => ipcRenderer.invoke('obs-mirror-add-comments', options),
   setObsOverlayOptions: (options) => ipcRenderer.invoke('obs-mirror-set-options', options),
   getObsMirrorStatus: () => ipcRenderer.invoke('obs-mirror-get-status'),
-  pushObsMirrorComment: (comment) => ipcRenderer.send('obs-mirror-comment', comment)
+  pushObsMirrorComment: (comment) => ipcRenderer.send('obs-mirror-comment', comment),
+  getInfoBroadcastSettings: () => ipcRenderer.invoke('obs-info-get-settings'),
+  updateInfoBroadcastSettings: (options) => ipcRenderer.invoke('obs-info-update-settings', options),
+  startInfoBroadcast: (options) => ipcRenderer.invoke('obs-info-start', options),
+  stopInfoBroadcast: () => ipcRenderer.invoke('obs-info-stop'),
+  refreshInfoBroadcast: () => ipcRenderer.invoke('obs-info-refresh'),
+  getInfoBroadcastStatus: () => ipcRenderer.invoke('obs-info-status'),
+  addInfoBroadcastOverlay: (options) => ipcRenderer.invoke('obs-info-add-overlay', options)
 };
 
 // 安全にメインワールドへ公開 (contextIsolation: true 対応)
