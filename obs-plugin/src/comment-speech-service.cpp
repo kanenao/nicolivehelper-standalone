@@ -55,8 +55,17 @@ bool CommentSpeechService::initialize()
 	}
 
 	bool japaneseVoiceSelected = false;
+	ISpObjectTokenCategory *voiceCategory = nullptr;
 	IEnumSpObjectTokens *voices = nullptr;
-	if (SUCCEEDED(m_voice->GetVoices(nullptr, nullptr, &voices)) && voices) {
+	const HRESULT categoryResult = CoCreateInstance(
+		CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL, IID_ISpObjectTokenCategory,
+		reinterpret_cast<void **>(&voiceCategory));
+	if (SUCCEEDED(categoryResult) && voiceCategory) {
+		if (SUCCEEDED(voiceCategory->SetId(SPCAT_VOICES, FALSE)))
+			voiceCategory->EnumTokens(nullptr, nullptr, &voices);
+		voiceCategory->Release();
+	}
+	if (voices) {
 		ULONG count = 0;
 		if (SUCCEEDED(voices->GetCount(&count))) {
 			for (ULONG index = 0; index < count; ++index) {
