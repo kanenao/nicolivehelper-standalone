@@ -68,6 +68,15 @@ int main()
 	queue.clear();
 	ok &= require(queue.isEmpty(), "clear should empty the queue");
 
+    ok &= require(VideoRequestQueue::normalizePlatformUrl(QStringLiteral("sm123456")) == QStringLiteral("https://www.nicovideo.jp/watch/sm123456"), "Nico ID normalization");
+    ok &= require(VideoRequestQueue::normalizePlatformUrl(QStringLiteral("https://youtu.be/abcdefghijk?t=10")) == QStringLiteral("https://www.youtube.com/watch?v=abcdefghijk"), "YouTube short URL normalization");
+    ok &= require(VideoRequestQueue::normalizePlatformUrl(QStringLiteral("https://www.youtube.com/watch?v=abcdefghijk&v=12345678901")).isEmpty(), "ambiguous video ID rejected");
+    ok &= require(VideoRequestQueue::normalizePlatformUrl(QStringLiteral("https://www.youtube.com.evil.test/watch?v=abcdefghijk")).isEmpty(), "lookalike host rejected");
+    ok &= require(queue.enqueue(QStringLiteral("Nico"), localPath, &error, QStringLiteral("sm123456")), "authorized source with Nico metadata");
+    ok &= require(!queue.enqueue(QStringLiteral("duplicate"), remote, &error, QStringLiteral("https://www.nicovideo.jp/watch/sm123456")), "duplicate origin rejected");
+    ok &= require(queue.enqueue(QStringLiteral("YouTube"), remote, &error, QStringLiteral("https://youtu.be/abcdefghijk")), "authorized source with YouTube metadata");
+    ok &= require(queue.takeNext(&current) && current.platformUrl.contains(QStringLiteral("sm123456")), "platform metadata survives dequeue");
+    ok &= require(queue.takeNext(&current) && current.platformUrl.contains(QStringLiteral("abcdefghijk")), "YouTube metadata survives dequeue");
 	if (!ok)
 		return 1;
 	qInfo() << "PASS: video request validation, queue ordering, persistence-safe entries and limits";

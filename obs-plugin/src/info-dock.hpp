@@ -76,6 +76,8 @@ private:
 	QLabel *m_commentSpeechStatus = nullptr;
 	QLineEdit *m_videoTitleEdit = nullptr;
 	QLineEdit *m_videoSourceEdit = nullptr;
+	QLineEdit *m_videoPlatformEdit = nullptr;
+	QCheckBox *m_videoRightsCheck = nullptr;
 	QListWidget *m_videoQueueList = nullptr;
 	QLabel *m_videoStatusLabel = nullptr;
 	QCheckBox *m_videoAutoNextCheck = nullptr;

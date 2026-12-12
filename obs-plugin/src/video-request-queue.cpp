@@ -4,6 +4,8 @@
 #include <QHostAddress>
 #include <QSet>
 #include <QUrl>
+#include <QUrlQuery>
+#include <QRegularExpression>
 
 namespace {
 const QSet<QString> &supportedExtensions()
@@ -24,6 +26,36 @@ bool fail(QString *error, const QString &message)
 	return false;
 }
 } // namespace
+
+QString VideoRequestQueue::normalizePlatformUrl(const QString &input)
+{
+    const QString raw = input.trimmed();
+    if (raw.size() > 2048) return {};
+    const QRegularExpression nicoId(QStringLiteral("^(?:sm|nm|so)[0-9]{1,15}$"));
+    const QRegularExpression youtubeId(QStringLiteral("^[A-Za-z0-9_-]{11}$"));
+    if (nicoId.match(raw).hasMatch())
+        return QStringLiteral("https://www.nicovideo.jp/watch/") + raw;
+    const QUrl url(raw, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QStringLiteral("https") || !url.userInfo().isEmpty()
+        || (url.port() != -1 && url.port() != 443)) return {};
+    const QString host = url.host().toLower();
+    const QString path = url.path();
+    if (host == QStringLiteral("www.nicovideo.jp") || host == QStringLiteral("nicovideo.jp")
+        || host == QStringLiteral("nico.ms")) {
+        const QString id = path.startsWith(QStringLiteral("/watch/")) ? path.mid(7)
+            : host == QStringLiteral("nico.ms") ? path.mid(1) : QString();
+        if (nicoId.match(id).hasMatch()) return QStringLiteral("https://www.nicovideo.jp/watch/") + id;
+    }
+    QString id;
+    if (host == QStringLiteral("youtu.be")) id = path.mid(1);
+    else if (host == QStringLiteral("youtube.com") || host == QStringLiteral("www.youtube.com") || host == QStringLiteral("m.youtube.com")) {
+        if (path == QStringLiteral("/watch")) {
+            const auto values = QUrlQuery(url).allQueryItemValues(QStringLiteral("v"));
+            if (values.size() == 1) id = values.first();
+        } else if (path.startsWith(QStringLiteral("/shorts/"))) id = path.mid(8);
+    }
+    return youtubeId.match(id).hasMatch() ? QStringLiteral("https://www.youtube.com/watch?v=") + id : QString();
+}
 
 bool VideoRequestQueue::normalizeSource(const QString &input, QString *normalized,
 					bool *localFile, QString *error)
@@ -82,11 +114,14 @@ bool VideoRequestQueue::normalizeSource(const QString &input, QString *normalize
 	return true;
 }
 
-bool VideoRequestQueue::enqueue(const QString &title, const QString &source, QString *error)
+bool VideoRequestQueue::enqueue(const QString &title, const QString &source, QString *error, const QString &platformUrl)
 {
 	if (m_items.size() >= MaxRequests)
 		return fail(error, QStringLiteral("動画リクエストは最大100件まで登録できます"));
 
+	const QString platform = normalizePlatformUrl(platformUrl);
+	if (!platformUrl.trimmed().isEmpty() && platform.isEmpty())
+		return fail(error, QStringLiteral("ニコニコ動画・YouTubeの正式な視聴URLまたはニコニコ動画IDを入力してください"));
 	QString normalized;
 	bool localFile = false;
 	if (!normalizeSource(source, &normalized, &localFile, error))
@@ -104,11 +139,11 @@ bool VideoRequestQueue::enqueue(const QString &title, const QString &source, QSt
 		return fail(error, QStringLiteral("動画タイトルは80文字以内にしてください"));
 
 	for (const VideoRequest &item : m_items) {
-		if (item.source == normalized)
+		if (item.source == normalized || (!platform.isEmpty() && item.platformUrl == platform))
 			return fail(error, QStringLiteral("同じ動画はすでにキューに登録されています"));
 	}
 
-	m_items.append({safeTitle, normalized, localFile});
+	m_items.append({safeTitle, normalized, localFile, platform});
 	if (error)
 		error->clear();
 	return true;

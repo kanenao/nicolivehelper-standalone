@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -230,6 +231,24 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	videoSourceRow->addWidget(m_videoSourceEdit, 1);
 	videoSourceRow->addWidget(videoBrowseButton);
 	videoLayout->addLayout(videoSourceRow);
+    videoLayout->addWidget(new QLabel(QStringLiteral("ニコニコ動画・YouTubeの元動画URL／ID（任意）"), videoBox));
+    auto *platformRow = new QHBoxLayout();
+    m_videoPlatformEdit = new QLineEdit(videoBox);
+    m_videoPlatformEdit->setPlaceholderText(QStringLiteral("sm123456 または https://youtu.be/VIDEO_ID"));
+    auto *platformPreview = new QPushButton(QStringLiteral("公式ページを開く"), videoBox);
+    platformRow->addWidget(m_videoPlatformEdit, 1);
+    platformRow->addWidget(platformPreview);
+    videoLayout->addLayout(platformRow);
+    m_videoRightsCheck = new QCheckBox(QStringLiteral("再放送に必要な権利・利用条件を確認した動画素材です"), videoBox);
+    videoLayout->addWidget(m_videoRightsCheck);
+    connect(platformPreview, &QPushButton::clicked, this, [this]() {
+        const QString url = VideoRequestQueue::normalizePlatformUrl(m_videoPlatformEdit->text());
+        if (url.isEmpty()) {
+            m_videoStatusLabel->setText(QStringLiteral("正式な動画URLまたはIDを入力してください"));
+            return;
+        }
+        QDesktopServices::openUrl(QUrl(url));
+    });
 	auto *videoAddRow = new QHBoxLayout();
 	auto *videoAddButton = new QPushButton(QStringLiteral("リクエスト追加"), videoBox);
 	m_videoAutoNextCheck = new QCheckBox(QStringLiteral("再生終了後に次の動画を自動再生"), videoBox);
@@ -257,7 +276,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	videoEditRow->addWidget(videoClearButton);
 	videoLayout->addLayout(videoEditRow);
 	auto *videoNotice = new QLabel(
-		QStringLiteral("現在はPC内の動画ファイルと、MP4等の直接HTTPS動画URLに対応。YouTube・ニコニコ等の視聴ページURLや、視聴者コメントからの自動受付は次段階で対応します。"),
+		QStringLiteral("ニコニコ・YouTubeの元動画URLと再放送許諾済みファイル／直接HTTPS動画URLを紐付けて自動再生します。公式ページは外部ブラウザーで確認できます。視聴ページからの直接再生・ダウンロードは行いません。"),
 		videoBox);
 	videoNotice->setWordWrap(true);
 	videoNotice->setStyleSheet(QStringLiteral("color: #8a5a12; font-size: 10px;"));
@@ -606,8 +625,10 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		});
 	connect(m_dataService, &InfoDataService::earthquakeChanged, this,
         [this](const QString &text, bool severe) {
-            if (severe && !text.isEmpty())
+            if (severe && !text.isEmpty()) {
+                if (m_videoIsPlaying) stopVideoRequest();
                 handleAlerts(QStringList{text});
+            }
             updateEarthquakeSpeech();
         });
     connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
@@ -756,12 +777,18 @@ void KanachinInfoDock::chooseVideoFile()
 void KanachinInfoDock::addVideoRequest()
 {
 	QString error;
-	if (!m_videoQueue.enqueue(m_videoTitleEdit->text(), m_videoSourceEdit->text(), &error)) {
+	if (!m_videoRightsCheck->isChecked()) {
+        m_videoStatusLabel->setText(QStringLiteral("再放送の権利確認にチェックしてください"));
+        return;
+    }
+    if (!m_videoQueue.enqueue(m_videoTitleEdit->text(), m_videoSourceEdit->text(), &error, m_videoPlatformEdit->text())) {
 		m_videoStatusLabel->setText(QStringLiteral("追加できません：%1").arg(error));
 		return;
 	}
 	m_videoTitleEdit->clear();
 	m_videoSourceEdit->clear();
+	m_videoPlatformEdit->clear();
+	m_videoRightsCheck->setChecked(false);
 	saveVideoQueue();
 	refreshVideoQueue();
 	m_videoStatusLabel->setText(
@@ -774,7 +801,7 @@ void KanachinInfoDock::refreshVideoQueue()
 	const auto &items = m_videoQueue.items();
 	for (int index = 0; index < items.size(); ++index) {
 		const VideoRequest &request = items.at(index);
-		const QString sourceType = request.localFile ? QStringLiteral("PC内")
+		const QString sourceType = !request.platformUrl.isEmpty() ? (request.platformUrl.contains(QStringLiteral("nicovideo.jp/")) ? QStringLiteral("ニコニコ動画｜許諾素材") : QStringLiteral("YouTube｜許諾素材")) : request.localFile ? QStringLiteral("PC内")
 									 : QStringLiteral("HTTPS");
 		auto *item = new QListWidgetItem(
 			QStringLiteral("%1. %2｜%3").arg(index + 1).arg(request.title, sourceType),
@@ -790,6 +817,8 @@ void KanachinInfoDock::saveVideoQueue()
 		QVariantMap row;
 		row.insert(QStringLiteral("title"), request.title);
 		row.insert(QStringLiteral("source"), request.source);
+		row.insert(QStringLiteral("platformUrl"), request.platformUrl);
+		row.insert(QStringLiteral("rightsConfirmed"), true);
 		saved.append(row);
 	}
 	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
@@ -805,9 +834,10 @@ void KanachinInfoDock::loadVideoQueue()
 	const QVariantList saved = settings.value(QStringLiteral("videoRequests/queue")).toList();
 	for (const QVariant &entry : saved) {
 		const QVariantMap row = entry.toMap();
+		if (!row.value(QStringLiteral("rightsConfirmed"), false).toBool()) continue;
 		QString error;
 		m_videoQueue.enqueue(row.value(QStringLiteral("title")).toString(),
-				     row.value(QStringLiteral("source")).toString(), &error);
+				     row.value(QStringLiteral("source")).toString(), &error, row.value(QStringLiteral("platformUrl")).toString());
 	}
 	refreshVideoQueue();
 }
@@ -843,10 +873,11 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 
 	obs_data_t *settings = obs_data_create();
 	const QByteArray input = request.source.toUtf8();
-	obs_data_set_string(settings, "input", input.constData());
+	obs_data_set_string(settings, "input", request.localFile ? "" : input.constData());
+	obs_data_set_string(settings, "local_file", request.localFile ? input.constData() : "");
 	obs_data_set_bool(settings, "is_local_file", request.localFile);
 	obs_data_set_bool(settings, "loop", false);
-	obs_data_set_bool(settings, "clear_on_media_end", false);
+	obs_data_set_bool(settings, "clear_on_media_end", true);
 	obs_data_set_bool(settings, "close_when_inactive", false);
 	obs_data_set_bool(settings, "restart_on_activate", false);
 	obs_data_set_bool(settings, "hw_decode", true);
@@ -865,7 +896,7 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 		return false;
 	}
 
-	if (!m_videoAttachedSceneNames.contains(sceneName)) {
+	if (!obs_scene_find_source(scene, obs_source_get_name(m_videoRequestSource))) {
 		if (!obs_scene_add(scene, m_videoRequestSource)) {
 			obs_source_release(currentSceneSource);
 			m_videoStatusLabel->setText(QStringLiteral("現在のシーンに動画ソースを追加できません"));
@@ -884,6 +915,11 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 
 void KanachinInfoDock::playNextVideoRequest()
 {
+	if (liveInfoState().snapshot().earthquake.severe()) {
+		stopVideoRequest();
+		m_videoStatusLabel->setText(QStringLiteral("緊急特番中のため動画再生を保留しています"));
+		return;
+	}
 	if (m_videoIsPlaying && m_videoRequestSource)
 		obs_source_media_stop(m_videoRequestSource);
 	m_videoPlaybackTimer->stop();
@@ -900,7 +936,7 @@ void KanachinInfoDock::playNextVideoRequest()
 	refreshVideoQueue();
 	if (!attachVideoRequestSource(request)) {
 		QString error;
-		m_videoQueue.enqueue(request.title, request.source, &error);
+		m_videoQueue.enqueue(request.title, request.source, &error, request.platformUrl);
 		saveVideoQueue();
 		refreshVideoQueue();
 		return;
@@ -916,6 +952,7 @@ void KanachinInfoDock::stopVideoRequest()
 		obs_source_media_stop(m_videoRequestSource);
 		obs_data_t *settings = obs_data_create();
 		obs_data_set_string(settings, "input", "");
+		obs_data_set_string(settings, "local_file", "");
 		obs_source_update(m_videoRequestSource, settings);
 		obs_data_release(settings);
 		obs_source_media_stop(m_videoRequestSource);
@@ -939,7 +976,7 @@ void KanachinInfoDock::updateVideoPlayback()
 		? QStringLiteral("再生終了：%1").arg(m_currentVideoTitle)
 		: QStringLiteral("再生エラー：%1").arg(m_currentVideoTitle));
 	if (m_videoAutoNextCheck->isChecked() && !m_videoQueue.isEmpty())
-		QTimer::singleShot(500, this, [this]() { playNextVideoRequest(); });
+		playNextVideoRequest();
 }
 
 void KanachinInfoDock::clearVideoRequestSource()
@@ -949,6 +986,7 @@ void KanachinInfoDock::clearVideoRequestSource()
 	obs_source_media_stop(m_videoRequestSource);
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "input", "");
+	obs_data_set_string(settings, "local_file", "");
 	obs_source_update(m_videoRequestSource, settings);
 	obs_data_release(settings);
 	obs_source_media_stop(m_videoRequestSource);
