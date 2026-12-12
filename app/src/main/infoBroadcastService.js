@@ -224,6 +224,7 @@ class InfoBroadcastService {
     this.port = null;
     this.overlayUrl = '';
     this.timers = [];
+    this.sceneTimer = null;
     this.running = false;
     this.busy = new Set();
     this.sceneIndex = 0;
@@ -274,6 +275,11 @@ class InfoBroadcastService {
       fs.writeFileSync(this.settingsPath, JSON.stringify(this.settings, null, 2), 'utf8');
     } catch (error) {
       throw new Error('設定を保存できません: ' + error.message);
+    }
+    if (this.running && this.sceneTimer) {
+      clearInterval(this.sceneTimer);
+      this.timers = this.timers.filter(timer => timer !== this.sceneTimer);
+      this.sceneTimer = this.schedule(() => this.advanceScene(), this.settings.sceneSeconds * 1000);
     }
     this.broadcast({ type: 'settings', settings: this.settings });
     return this.settings;
@@ -418,6 +424,7 @@ class InfoBroadcastService {
     }, intervalMs);
     if (timer.unref) timer.unref();
     this.timers.push(timer);
+    return timer;
   }
 
   async start() {
@@ -430,7 +437,7 @@ class InfoBroadcastService {
     this.schedule(() => this.refreshStreamers(), 15 * 1000);
     this.schedule(() => this.refreshAiNews(), 60 * 1000);
     this.schedule(() => this.refreshJmaAlerts(), 60 * 1000);
-    this.schedule(() => this.advanceScene(), this.settings.sceneSeconds * 1000);
+    this.sceneTimer = this.schedule(() => this.advanceScene(), this.settings.sceneSeconds * 1000);
     await this.refreshNow();
     this.publish();
     return this.getStatus();
@@ -439,6 +446,7 @@ class InfoBroadcastService {
   stop() {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
+    this.sceneTimer = null;
     this.running = false;
     this.state.running = false;
     this.publish();
