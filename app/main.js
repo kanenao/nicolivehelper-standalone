@@ -1465,6 +1465,7 @@ ipcMain.handle('load-live', async (event, lvid) => {
 
 ipcMain.handle('obs-mirror-load-live', async (event, value) => {
   const lvid = normalizeMirrorLiveId(value);
+  obsMirrorService.clearComments();
   const info = await fetchLiveInfoDirect(lvid);
   const mirrorUiWindow = BrowserWindow.fromWebContents(event.sender);
   createOrFocusMainWindow(lvid);
