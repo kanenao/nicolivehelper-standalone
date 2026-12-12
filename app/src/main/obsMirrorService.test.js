@@ -94,6 +94,8 @@ test('local comment overlay server serves assets and buffers safe comment data',
   }), true);
   assert.equal(service.getStatus().bufferedComments, 1);
   assert.equal(service.comments[0].text, '<script>alert(1)</script>テストコメント');
+  service.clearComments();
+  assert.equal(service.getStatus().bufferedComments, 0);
 
   const options = service.setOverlayOptions({
     fontSize: 200,
