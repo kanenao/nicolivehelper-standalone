@@ -5,12 +5,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QLocale>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSet>
 #include <QUrl>
 #include <QXmlStreamReader>
 
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -56,6 +58,39 @@ bool isRelevantBulletin(const QString &title)
 	return false;
 }
 
+
+QString jsonCount(const QJsonObject &object, const QString &key)
+{
+	const QJsonValue value = object.value(key);
+	qlonglong number = -1;
+	if (value.isDouble()) {
+		const double raw = value.toDouble();
+		if (std::isfinite(raw) && raw >= 0 && raw <= 9007199254740991.0
+		    && std::floor(raw) == raw)
+			number = static_cast<qlonglong>(raw);
+	} else if (value.isString()) {
+		const QString raw = value.toString();
+		static const QRegularExpression digits(QStringLiteral("^[0-9]{1,15}$"));
+		if (digits.match(raw).hasMatch())
+			number = raw.toLongLong();
+	}
+	return number >= 0 ? QLocale(QLocale::Japanese).toString(number) : QStringLiteral("—");
+}
+
+QString jsonTimestamp(const QJsonObject &object, const QString &key)
+{
+	const QDateTime dateTime = QDateTime::fromString(
+		object.value(key).toString(), Qt::ISODate);
+	return dateTime.isValid()
+		? dateTime.toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("HH:mm:ss"))
+		: QStringLiteral("時刻未取得");
+}
+
+QString jsonSafeText(const QJsonObject &object, const QString &key, int limit)
+{
+	return cleanText(object.value(key).toString(), limit);
+}
+
 QString firstNonEmpty(const QJsonArray &values)
 {
 	for (const QJsonValue &value : values) {
@@ -73,10 +108,14 @@ InfoDataService::InfoDataService(QObject *parent)
 	m_weatherTimer.setInterval(30 * 60 * 1000);
 	m_newsTimer.setInterval(5 * 60 * 1000);
 	m_alertTimer.setInterval(60 * 1000);
+	m_rankingTimer.setInterval(10 * 1000);
+	m_reviewedAiTimer.setInterval(30 * 1000);
 
 	connect(&m_weatherTimer, &QTimer::timeout, this, &InfoDataService::refreshWeather);
 	connect(&m_newsTimer, &QTimer::timeout, this, &InfoDataService::refreshNews);
 	connect(&m_alertTimer, &QTimer::timeout, this, &InfoDataService::refreshAlerts);
+	connect(&m_rankingTimer, &QTimer::timeout, this, &InfoDataService::refreshRankings);
+	connect(&m_reviewedAiTimer, &QTimer::timeout, this, &InfoDataService::refreshReviewedAi);
 }
 
 void InfoDataService::start()
@@ -88,10 +127,14 @@ void InfoDataService::start()
 	m_weatherTimer.start();
 	m_newsTimer.start();
 	m_alertTimer.start();
+	m_rankingTimer.start();
+	m_reviewedAiTimer.start();
 	setStatus(QStringLiteral("情報取得を開始しました"));
 	refreshWeather();
 	refreshNews();
 	refreshAlerts();
+	refreshRankings();
+	refreshReviewedAi();
 }
 
 void InfoDataService::stop()
@@ -103,10 +146,12 @@ void InfoDataService::stop()
 	m_weatherTimer.stop();
 	m_newsTimer.stop();
 	m_alertTimer.stop();
+	m_rankingTimer.stop();
+	m_reviewedAiTimer.stop();
 	setStatus(QStringLiteral("情報取得を停止中"));
 }
 
-void InfoDataService::configure(const QString &areaCode, const QString &newsFeedUrl)
+void InfoDataService::configure(const QString &areaCode, const QString &newsFeedUrl, const QString &rankingApiBaseUrl)
 {
 	static const QRegularExpression areaPattern(QStringLiteral("^[0-9]{6}$"));
 	const QString normalizedArea = areaCode.trimmed();
@@ -115,13 +160,27 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 
 	const QUrl feedUrl(newsFeedUrl.trimmed());
 	if (feedUrl.isValid() && feedUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0
-	    && !feedUrl.host().isEmpty()) {
+	    && !feedUrl.host().isEmpty() && feedUrl.userName().isEmpty()
+	    && feedUrl.password().isEmpty() && feedUrl.query().isEmpty()
+	    && feedUrl.fragment().isEmpty()) {
 		m_newsFeedUrl = feedUrl.toString();
+	}
+
+	QUrl rankingUrl(rankingApiBaseUrl.trimmed());
+	if (rankingUrl.isValid()
+	    && rankingUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0
+	    && !rankingUrl.host().isEmpty() && rankingUrl.userName().isEmpty()
+	    && rankingUrl.password().isEmpty() && rankingUrl.query().isEmpty()
+	    && rankingUrl.fragment().isEmpty()) {
+		rankingUrl.setPath(QString());
+		m_rankingApiBaseUrl = rankingUrl.toString(QUrl::RemoveTrailingSlash);
 	}
 
 	if (m_running) {
 		refreshWeather();
 		refreshNews();
+		refreshRankings();
+		refreshReviewedAi();
 	}
 }
 
@@ -287,6 +346,215 @@ void InfoDataService::refreshAlerts()
 				setStatus(QStringLiteral("気象庁の発表情報を一部更新しました"));
 			});
 	}
+}
+
+QStringList InfoDataService::parseRankingPayload(const QByteArray &payload,
+						    const QString &platform, int limit)
+{
+	if (platform != QStringLiteral("nico") && platform != QStringLiteral("kick"))
+		return {};
+
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
+	if (parseError.error != QJsonParseError::NoError || !document.isObject())
+		return {};
+
+	const QJsonObject root = document.object();
+	const QString status = root.value(QStringLiteral("status")).toString();
+	if (!status.isEmpty() && status != QStringLiteral("ok"))
+		return {};
+
+	const QJsonArray entries = root.value(QStringLiteral("entries")).toArray();
+	if (entries.isEmpty() || entries.size() > 50)
+		return {};
+
+	const int rowLimit = qBound(1, limit, 10);
+	QStringList result;
+	QString header = platform == QStringLiteral("nico")
+		? QStringLiteral("ニコニコ生放送")
+		: QStringLiteral("Kick");
+	if (root.value(QStringLiteral("stale")).toBool())
+		header += QStringLiteral("｜前回保存データ");
+	if (root.value(QStringLiteral("fallback")).toBool())
+		header += QStringLiteral("｜一部取得");
+	header += QStringLiteral("｜取得 ") +
+		jsonTimestamp(root, QStringLiteral("fetchedAt"));
+	result.append(header);
+
+	const QRegularExpression nicoId(QStringLiteral("^lv[0-9]{5,15}$"));
+	const QRegularExpression kickId(QStringLiteral("^[a-z0-9_-]{1,40}$"));
+	int rank = 0;
+	for (const QJsonValue &value : entries) {
+		if (result.size() > rowLimit)
+			break;
+		if (!value.isObject())
+			continue;
+		const QJsonObject row = value.toObject();
+		const QString id = row.value(QStringLiteral("id")).toString();
+		if ((platform == QStringLiteral("nico") && !nicoId.match(id).hasMatch())
+		    || (platform == QStringLiteral("kick") && !kickId.match(id).hasMatch()))
+			continue;
+
+		const QString name = jsonSafeText(row, QStringLiteral("name"), 60);
+		const QString title = jsonSafeText(row, QStringLiteral("title"), 72);
+		const QString displayName = name.isEmpty() ? id : name;
+		QStringList metrics;
+		if (!title.isEmpty())
+			metrics.append(title);
+
+		if (platform == QStringLiteral("nico")) {
+			metrics.append(QStringLiteral("来場 %1").arg(jsonCount(row, QStringLiteral("visitors"))));
+			metrics.append(QStringLiteral("コメ %1").arg(jsonCount(row, QStringLiteral("comments"))));
+			metrics.append(QStringLiteral("広告 %1").arg(jsonCount(row, QStringLiteral("advertising"))));
+			metrics.append(QStringLiteral("ギフト %1").arg(jsonCount(row, QStringLiteral("gift"))));
+		} else {
+			metrics.append(QStringLiteral("同接 %1").arg(jsonCount(row, QStringLiteral("viewers"))));
+			metrics.append(QStringLiteral("コメ %1").arg(jsonCount(row, QStringLiteral("receivedComments"))));
+			metrics.append(QStringLiteral("アクティブ %1").arg(jsonCount(row, QStringLiteral("activeUsers"))));
+			metrics.append(QStringLiteral("KICKs %1").arg(jsonCount(row, QStringLiteral("kicksGift"))));
+			metrics.append(QStringLiteral("サブ %1").arg(jsonCount(row, QStringLiteral("giftedSubscriptions"))));
+		}
+
+		++rank;
+		result.append(QStringLiteral("%1位 %2｜%3")
+				      .arg(rank).arg(displayName, metrics.join(QStringLiteral("｜"))));
+		if (rank >= rowLimit)
+			break;
+	}
+
+	return result.size() > 1 ? result : QStringList{};
+}
+
+QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload)
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
+	if (parseError.error != QJsonParseError::NoError || !document.isObject())
+		return {};
+
+	const QJsonObject root = document.object();
+	if (root.value(QStringLiteral("schema")).toInt() != 1
+	    || root.value(QStringLiteral("status")).toString() != QStringLiteral("ok")
+	    || root.value(QStringLiteral("publication")).toString() != QStringLiteral("human-reviewed"))
+		return {};
+
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	const double generatedAt = root.value(QStringLiteral("generatedAt")).toDouble(-1);
+	const double expiresAt = root.value(QStringLiteral("expiresAt")).toDouble(-1);
+	if (generatedAt < 0 || expiresAt <= now || generatedAt > now
+	    || now - generatedAt > 90000 || expiresAt > generatedAt + 90000)
+		return {};
+
+	const QJsonArray rows = root.value(QStringLiteral("rows")).toArray();
+	if (rows.isEmpty() || rows.size() > 150)
+		return {};
+
+	QStringList result;
+	result.append(QStringLiteral("人間確認済みAIレビュー｜取得 %1")
+			      .arg(QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(generatedAt))
+					   .toOffsetFromUtc(9 * 60 * 60)
+					   .toString(QStringLiteral("HH:mm:ss"))));
+	for (const QJsonValue &value : rows) {
+		if (!value.isObject())
+			continue;
+		const QJsonObject row = value.toObject();
+		const QString platform = row.value(QStringLiteral("platform")).toString();
+		const QString id = row.value(QStringLiteral("id")).toString();
+		const bool validId = platform == QStringLiteral("nico")
+			? QRegularExpression(QStringLiteral("^lv[0-9]{5,15}$")).match(id).hasMatch()
+			: platform == QStringLiteral("kick")
+				&& QRegularExpression(QStringLiteral("^[a-z0-9_-]{1,40}$")).match(id).hasMatch();
+		const QString title = jsonSafeText(row, QStringLiteral("title"), 100);
+		const QString summary = jsonSafeText(row, QStringLiteral("summary"), 200);
+		const double rowExpiry = row.value(QStringLiteral("expiresAt")).toDouble(-1);
+		if (!validId || title.isEmpty() || summary.isEmpty() || rowExpiry <= now)
+			continue;
+
+		const QString platformName = platform == QStringLiteral("nico")
+			? QStringLiteral("ニコニコ") : QStringLiteral("Kick");
+		const int points = row.value(QStringLiteral("points")).toInt(-1);
+		const int maxPoints = row.value(QStringLiteral("maxPoints")).toInt(-1);
+		QString line = QStringLiteral("%1｜%2｜%3")
+				       .arg(platformName, title, summary);
+		if (points >= 0 && maxPoints > 0 && points <= maxPoints && maxPoints <= 100)
+			line += QStringLiteral("｜AI評価 %1/%2").arg(points).arg(maxPoints);
+		result.append(line);
+		if (result.size() >= 11)
+			break;
+	}
+
+	return result.size() > 1 ? result : QStringList{};
+}
+
+void InfoDataService::refreshRankings()
+{
+	if (!m_running)
+		return;
+
+	const QString base = m_rankingApiBaseUrl;
+	if (!m_nicoRankingPending) {
+		m_nicoRankingPending = true;
+		request(QUrl(base + QStringLiteral("/api/rankings/nico")), kMaxFeedBytes,
+			[this](const QByteArray &payload) {
+				m_nicoRankingPending = false;
+				const QStringList rows = parseRankingPayload(payload, QStringLiteral("nico"), 10);
+				if (!rows.isEmpty()) {
+					m_lastNicoRanking = rows;
+					emit nicoRankingChanged(m_lastNicoRanking);
+				} else {
+					setStatus(QStringLiteral("ニコニコランキングを解析できません。前回表示を保持しています"));
+				}
+			},
+			[this](const QString &error) {
+				m_nicoRankingPending = false;
+				setStatus(QStringLiteral("ニコニコランキング更新失敗。前回表示を保持しています: %1").arg(error));
+			});
+	}
+
+	if (!m_kickRankingPending) {
+		m_kickRankingPending = true;
+		request(QUrl(base + QStringLiteral("/api/rankings/kick")), kMaxFeedBytes,
+			[this](const QByteArray &payload) {
+				m_kickRankingPending = false;
+				const QStringList rows = parseRankingPayload(payload, QStringLiteral("kick"), 10);
+				if (!rows.isEmpty()) {
+					m_lastKickRanking = rows;
+					emit kickRankingChanged(m_lastKickRanking);
+				} else {
+					setStatus(QStringLiteral("Kickランキングを解析できません。前回表示を保持しています"));
+				}
+			},
+			[this](const QString &error) {
+				m_kickRankingPending = false;
+				setStatus(QStringLiteral("Kickランキング更新失敗。前回表示を保持しています: %1").arg(error));
+			});
+	}
+}
+
+void InfoDataService::refreshReviewedAi()
+{
+	if (!m_running || m_reviewedAiPending)
+		return;
+
+	m_reviewedAiPending = true;
+	request(QUrl(m_rankingApiBaseUrl + QStringLiteral("/api/live-ai-reviewed")), kMaxFeedBytes,
+		[this](const QByteArray &payload) {
+			m_reviewedAiPending = false;
+			const QJsonDocument document = QJsonDocument::fromJson(payload);
+			const QString status = document.object().value(QStringLiteral("status")).toString();
+			if (status == QStringLiteral("unavailable")) {
+				m_lastReviewedAi.clear();
+				emit reviewedAiChanged(m_lastReviewedAi);
+				return;
+			}
+			const QStringList rows = parseReviewedAiPayload(payload);
+			m_lastReviewedAi = rows;
+			emit reviewedAiChanged(m_lastReviewedAi);
+		},
+		[this](const QString &error) {
+			m_reviewedAiPending = false;
+			setStatus(QStringLiteral("AIレビュー更新失敗。前回表示を保持しています: %1").arg(error));
+		});
 }
 
 QString InfoDataService::parseForecastPayload(const QByteArray &payload, const QString &areaCode)
