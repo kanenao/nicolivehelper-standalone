@@ -4,6 +4,8 @@
 #include <QWidget>
 
 #include "info-dock.hpp"
+
+void register_info_overlay_source();
 #include "plugin-support.h"
 
 OBS_DECLARE_MODULE()
@@ -43,6 +45,8 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 bool obs_module_load(void)
 {
 	obs_log(LOG_INFO, "Loading native OBS plugin version %s", PLUGIN_VERSION);
+
+	register_info_overlay_source();
 
 	auto *dock = new KanachinInfoDock();
 	if (!obs_frontend_add_dock_by_id(kDockId, obs_module_text("DockTitle"), dock)) {
