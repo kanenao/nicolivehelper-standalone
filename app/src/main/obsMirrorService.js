@@ -105,13 +105,16 @@ class ObsWebSocketClient {
       });
 
       socket.on('close', () => {
-        this.connected = false;
-        if (!settled) fail(new Error('OBS WebSocketが接続前に切断されました。'));
-        for (const [id, pending] of this.pending.entries()) {
-          clearTimeout(pending.timer);
-          pending.reject(new Error('OBS WebSocket connection closed'));
-          this.pending.delete(id);
+        if (this.socket === socket) {
+          this.connected = false;
+          this.socket = null;
+          for (const [id, pending] of this.pending.entries()) {
+            clearTimeout(pending.timer);
+            pending.reject(new Error('OBS WebSocket connection closed'));
+            this.pending.delete(id);
+          }
         }
+        if (!settled) fail(new Error('OBS WebSocketが接続前に切断されました。'));
       });
     });
   }
