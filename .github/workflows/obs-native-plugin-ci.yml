@@ -36,6 +36,10 @@ jobs:
         working-directory: obs-plugin
         run: cmake --build --preset windows-ci-x64 --config RelWithDebInfo
 
+      - name: Run parser tests
+        working-directory: obs-plugin
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+
       - name: Upload plugin build
         uses: actions/upload-artifact@v4
         with:
