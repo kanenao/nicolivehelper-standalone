@@ -350,34 +350,34 @@ QStringList InfoDataService::parseRssPayload(const QByteArray &payload, int limi
 {
 	QXmlStreamReader xml(payload);
 	QStringList results;
+	bool insideItem = false;
+	QString title;
+	QString published;
 
 	while (!xml.atEnd() && results.size() < limit) {
 		xml.readNext();
-		if (!xml.isStartElement())
-			continue;
 
-		const QString element = xml.name().toString();
-		if (element != QStringLiteral("item") && element != QStringLiteral("entry"))
-			continue;
-
-		QString title;
-		QString published;
-		while (xml.readNextStartElement()) {
+		if (xml.isStartElement()) {
 			const QString name = xml.name().toString();
-			if (name == QStringLiteral("title")) {
+			if (!insideItem && (name == QStringLiteral("item") || name == QStringLiteral("entry"))) {
+				insideItem = true;
+				title.clear();
+				published.clear();
+			} else if (insideItem && name == QStringLiteral("title")) {
 				title = cleanText(xml.readElementText(), 180);
-			} else if (name == QStringLiteral("pubDate") || name == QStringLiteral("published")
-				   || name == QStringLiteral("updated")) {
+			} else if (insideItem && (name == QStringLiteral("pubDate")
+						  || name == QStringLiteral("published")
+						  || name == QStringLiteral("updated"))) {
 				published = cleanText(xml.readElementText(), 60);
-			} else {
-				xml.skipCurrentElement();
 			}
-		}
-
-		if (!title.isEmpty()) {
-			if (!published.isEmpty())
-				title += QStringLiteral("　（%1）").arg(published);
-			results.append(title);
+		} else if (xml.isEndElement() && insideItem
+			   && (xml.name() == QStringLiteral("item") || xml.name() == QStringLiteral("entry"))) {
+			if (!title.isEmpty()) {
+				if (!published.isEmpty())
+					title += QStringLiteral("　（%1）").arg(published);
+				results.append(title);
+			}
+			insideItem = false;
 		}
 	}
 
@@ -388,31 +388,34 @@ QStringList InfoDataService::parseJmaAtomPayload(const QByteArray &payload, int 
 {
 	QXmlStreamReader xml(payload);
 	QStringList results;
+	bool insideEntry = false;
+	QString title;
+	QString updated;
 
 	while (!xml.atEnd() && results.size() < limit) {
 		xml.readNext();
-		if (!xml.isStartElement() || xml.name() != QStringLiteral("entry"))
-			continue;
 
-		QString title;
-		QString updated;
-		while (xml.readNextStartElement()) {
+		if (xml.isStartElement()) {
 			const QString name = xml.name().toString();
-			if (name == QStringLiteral("title")) {
+			if (!insideEntry && name == QStringLiteral("entry")) {
+				insideEntry = true;
+				title.clear();
+				updated.clear();
+			} else if (insideEntry && name == QStringLiteral("title")) {
 				title = cleanText(xml.readElementText(), 180);
-			} else if (name == QStringLiteral("updated")) {
+			} else if (insideEntry && name == QStringLiteral("updated")) {
 				updated = cleanText(xml.readElementText(), 60);
-			} else {
-				xml.skipCurrentElement();
 			}
-		}
-
-		if (!title.isEmpty() && isRelevantBulletin(title)) {
-			const QString time = formatJst(updated);
-			QString line = QStringLiteral("気象庁｜%1").arg(title);
-			if (!time.isEmpty())
-				line += QStringLiteral("（%1発表）").arg(time);
-			results.append(line);
+		} else if (xml.isEndElement() && insideEntry
+			   && xml.name() == QStringLiteral("entry")) {
+			if (!title.isEmpty() && isRelevantBulletin(title)) {
+				const QString time = formatJst(updated);
+				QString line = QStringLiteral("気象庁｜%1").arg(title);
+				if (!time.isEmpty())
+					line += QStringLiteral("（%1発表）").arg(time);
+				results.append(line);
+			}
+			insideEntry = false;
 		}
 	}
 
