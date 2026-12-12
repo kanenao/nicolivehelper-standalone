@@ -4,6 +4,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QTimer>
+#include <QStringList>
 #include <QVBoxLayout>
 
 KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
