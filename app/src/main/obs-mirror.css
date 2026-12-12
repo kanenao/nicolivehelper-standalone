@@ -59,6 +59,12 @@ input[type="range"] { width: 100%; accent-color: #1671c5; }
 .result-text.error { color: #b42318; }
 .result-text.success { color: #14733c; }
 .footer-note { padding: 12px 14px; border: 1px solid #f0d9a7; border-radius: 10px; background: #fff9ec; color: #76591e; font-size: 11px; line-height: 1.6; }
+.info-status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.info-status-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 10px; border: 1px solid #e1e8ef; border-radius: 8px; background: #f7f9fc; }
+.info-status-card span { color: #68788b; font-size: 10px; }
+.info-status-card strong { color: #41546a; font-size: 11px; text-align: right; overflow-wrap: anywhere; }
+.info-status-card strong.good { color: #14733c; }
+.info-status-card strong.bad { color: #b42318; }
 .footer-note p { margin: 4px 0 0; }
 @media (max-width: 780px) {
   body { min-width: 0; }
