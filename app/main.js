@@ -5,6 +5,7 @@ const url = require('url');
 const WebSocket = require('ws');
 const RemoteServer = require('./remoteServer');
 const ObsMirrorService = require('./src/main/obsMirrorService');
+const InfoBroadcastService = require('./src/main/infoBroadcastService');
 
 // コマンドライン引数 & 環境変数の解析
 const argv = process.argv.slice(2);
@@ -86,6 +87,7 @@ let lastKnownState = {};
 let mirrorPlayerWindow = null;
 let mirrorPlayerWindowTitle = '';
 const obsMirrorService = new ObsMirrorService();
+const infoBroadcastService = new InfoBroadcastService({ userDataPath: CONFIG_DIR });
 
 // メモリ上にキャッシュする Cookie リスト
 let cachedCookies = [];
@@ -1494,6 +1496,20 @@ ipcMain.handle('obs-mirror-set-options', (event, options) => obsMirrorService.se
 ipcMain.handle('obs-mirror-get-status', () => obsMirrorService.getStatus());
 ipcMain.on('obs-mirror-comment', (event, comment) => obsMirrorService.pushComment(comment));
 
+ipcMain.handle('obs-info-get-settings', () => infoBroadcastService.settings);
+ipcMain.handle('obs-info-update-settings', (event, options) => infoBroadcastService.updateSettings(options || {}));
+ipcMain.handle('obs-info-start', async (event, options) => {
+  if (options) infoBroadcastService.updateSettings(options);
+  return await infoBroadcastService.start();
+});
+ipcMain.handle('obs-info-stop', () => infoBroadcastService.stop());
+ipcMain.handle('obs-info-refresh', () => infoBroadcastService.refreshNow());
+ipcMain.handle('obs-info-status', () => infoBroadcastService.getStatus());
+ipcMain.handle('obs-info-add-overlay', async (event, options) => {
+  const overlayUrl = await infoBroadcastService.startOverlayServer();
+  return await obsMirrorService.addInfoOverlay(Object.assign({}, options || {}, { url: overlayUrl }));
+});
+
 
 
 ipcMain.handle('open-subwindow', (event, { url, width, height, title }) => {
@@ -1647,6 +1663,12 @@ app.whenReady().then(async () => {
 
   createOrFocusMainWindow(initialLvid);
 
+  if (infoBroadcastService.settings.autoStart) {
+    setTimeout(() => {
+      infoBroadcastService.start().catch(error => console.warn('[InfoBroadcast] Auto-start failed:', error));
+    }, 2500);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createOrFocusMainWindow();
@@ -1662,6 +1684,7 @@ app.on('second-instance', () => {
 });
 
 app.on('before-quit', () => {
+  infoBroadcastService.dispose();
   obsMirrorService.dispose();
   if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
     try { mirrorPlayerWindow.close(); } catch (e) {}
