@@ -129,7 +129,7 @@
     const host = $('scene-content');
     const alerts = state.alerts && Array.isArray(state.alerts.items) ? state.alerts.items.slice(0, 7) : [];
     host.append(element('h1', '地震・気象 防災情報', 'scene-title'));
-    host.append(element('p', '気象庁の公開情報。発表時刻と情報源を確認してください。', 'scene-subtitle'));
+    host.append(element('p', '気象庁の発表情報です。発表時刻・対象地域・公式情報を必ず確認してください。', 'scene-subtitle'));
     if (!alerts.length) {
       host.append(element('div', '現在、表示対象の新しい防災情報はありません。', 'empty'));
       return;
@@ -183,7 +183,7 @@
     const alertBar = $('alert-bar');
     alertBar.hidden = !alert;
     if (alert) {
-      $('alert-label').textContent = alert.type === 'emergency' ? '緊急地震速報' : alert.type === 'tsunami' ? '津波情報' : alert.type === 'weather' ? '気象警報' : '地震情報';
+      $('alert-label').textContent = '気象庁発表';
       $('alert-title').textContent = alert.title;
       $('alert-source').textContent = '気象庁 ' + time(alert.updatedAt);
     }
