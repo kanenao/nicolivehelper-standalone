@@ -37,11 +37,13 @@ jobs:
           node --check main.js
           node --check preload.js
           node --check src/main/obsMirrorService.js
+          node --check src/main/infoBroadcastService.js
+          node --check src/main/info-overlay.js
           node --check src/main/obs-mirror.js
           node --check src/main/obs-overlay.js
           node --check src/main/main.js
           node --check src/main/comment.js
-          node --test src/main/obsMirrorService.test.js
+          node --test src/main/obsMirrorService.test.js src/main/infoBroadcastService.test.js
 
       - name: Build Windows installer
         working-directory: app
