@@ -179,6 +179,11 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_commentSpeechEnabled = new QCheckBox(QStringLiteral("ニコ生コメントを自動で読み上げる"), speechBox);
 	m_commentSpeechEnabled->setChecked(false);
 	speechLayout->addWidget(m_commentSpeechEnabled);
+	m_earthquakeSpeechEnabled = new QCheckBox(QStringLiteral("AIキャスター：配信中の地震情報を優先読み上げ"), speechBox);
+	m_earthquakeSpeechEnabled->setChecked(true);
+	speechLayout->addWidget(m_earthquakeSpeechEnabled);
+	m_earthquakeSpeechStatus = makeSectionLabel(QStringLiteral("地震アナウンス待機中（Windows既定音声出力）"), speechBox);
+	speechLayout->addWidget(m_earthquakeSpeechStatus);
 	auto *speechRateRow = new QHBoxLayout();
 	m_commentSpeechRate = new QSpinBox(speechBox);
 	m_commentSpeechRate->setRange(-10, 10);
@@ -380,6 +385,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_nicoClient = new NicoLiveClient(this);
 	m_nicoLiveIdEdit->setText(settings.value(QStringLiteral("niconico/lastLiveId")).toString());
 	m_commentSpeechEnabled->setChecked(settings.value(QStringLiteral("niconico/tts/enabled"), false).toBool());
+	m_earthquakeSpeechEnabled->setChecked(settings.value(QStringLiteral("station/earthquakeSpeech"), true).toBool());
 	m_commentSpeechRate->setValue(settings.value(QStringLiteral("niconico/tts/rate"), 0).toInt());
 	m_commentSpeechVolume->setValue(settings.value(QStringLiteral("niconico/tts/volume"), 80).toInt());
 	m_commentSpeechNgWords->setText(settings.value(QStringLiteral("niconico/tts/ngWords")).toString());
@@ -467,10 +473,16 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/tts/enabled"), enabled);
 		settings.sync();
-		if (!enabled && m_commentSpeech)
+		if (!enabled && m_commentSpeech && !m_earthquakeSpeechActive)
 			m_commentSpeech->stop();
 	});
-	connect(m_commentSpeechRate, &QSpinBox::valueChanged, this, [this](int rate) {
+	connect(m_earthquakeSpeechEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+        QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+        settings.setValue(QStringLiteral("station/earthquakeSpeech"), enabled);
+        settings.sync();
+        updateEarthquakeSpeech();
+    });
+    connect(m_commentSpeechRate, &QSpinBox::valueChanged, this, [this](int rate) {
 		m_commentSpeech->setRate(rate);
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/tts/rate"), rate);
@@ -495,7 +507,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 				m_recentNicoComments.removeLast();
 			m_nicoCommentsLabel->setText(m_recentNicoComments.join(QStringLiteral("\n")));
 			liveInfoState().setComments(m_recentNicoComments);
-			if (m_commentSpeechEnabled->isChecked() && m_commentSpeech) {
+			if (m_commentSpeechEnabled->isChecked() && m_commentSpeech && !m_earthquakeSpeechActive) {
 				const qsizetype separator = comment.indexOf(QChar(0xff1a));
 				const QString speechText = separator >= 0 ? comment.mid(separator + 1).trimmed() : comment;
 				const QStringList ngWords = m_commentSpeechNgWords->text().split(
@@ -551,6 +563,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
         [this](const QString &text, bool severe) {
             if (severe && !text.isEmpty())
                 handleAlerts(QStringList{text});
+            updateEarthquakeSpeech();
         });
     connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
 		[this](const QString &text) {
@@ -578,6 +591,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	auto *clockTimer = new QTimer(this);
 	auto updateStationClock = [this]() {
+		updateEarthquakeSpeech();
 		m_clockLabel->setText(
 			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
 		const auto now = QDateTime::currentDateTimeUtc();
@@ -1131,9 +1145,41 @@ void KanachinInfoDock::handleAlerts(const QStringList &items)
 	updateProgramState();
 }
 
+void KanachinInfoDock::updateEarthquakeSpeech()
+{
+    if (!m_earthquakeSpeechEnabled || !m_commentSpeech || !m_earthquakeSpeechStatus)
+        return;
+    const auto state = liveInfoState().snapshot();
+    const auto &report = state.earthquake;
+    const bool active = state.streaming && m_earthquakeSpeechEnabled->isChecked()
+        && m_dataService && m_dataService->isRunning() && report.level > 0;
+    if (!active) {
+        if (m_earthquakeSpeechActive)
+            m_commentSpeech->stop();
+        m_earthquakeSpeechActive = false;
+        m_earthquakeSpeechGate.reset();
+        m_earthquakeSpeechStatus->setText(QStringLiteral("地震アナウンス待機中"));
+        return;
+    }
+    if (!m_earthquakeSpeechActive)
+        m_commentSpeech->stop();
+    m_earthquakeSpeechActive = true;
+    if (!state.earthquakeFeedHealthy) {
+        m_earthquakeSpeechStatus->setText(QStringLiteral("地震情報の更新未確認：新規読み上げを保留"));
+        return;
+    }
+    if (m_earthquakeSpeechGate.shouldAnnounce(report, true, QDateTime::currentMSecsSinceEpoch())) {
+        const bool spoken = m_commentSpeech->speakPriority(earthquakeSpeechScript(report));
+        m_earthquakeSpeechStatus->setText(spoken
+            ? QStringLiteral("地震情報を優先読み上げ中（コメント音声を停止）")
+            : QStringLiteral("地震音声を再生できません。音声設定を確認してください"));
+    }
+}
+
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
+	updateEarthquakeSpeech();
 	if (streaming && m_autoStartOnStreaming && m_autoStartOnStreaming->isChecked()) {
 		if (m_dataService && !m_dataService->isRunning()) {
 			applySettings();

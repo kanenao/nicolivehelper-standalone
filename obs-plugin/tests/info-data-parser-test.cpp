@@ -1,4 +1,5 @@
 #include "info-data-service.hpp"
+#include "earthquake-speech.hpp"
 
 #include <QDebug>
 #include <QDateTime>
@@ -203,6 +204,19 @@ int main()
     quake.remove("ift");
     ok &= require(InfoDataService::parseEarthquakePayload(quakePayload(), now + 3600000).level == 0, "old report must not trigger");
     ok &= require(InfoDataService::parseRegionalForecast(forecast, QStringLiteral("270000")).contains(QStringLiteral("晴れ")), "regional forecast should preserve area weather");
+    quake.insert("maxi", "5-");
+    const auto severe = InfoDataService::parseEarthquakePayload(quakePayload(), now);
+    EarthquakeSpeechGate gate;
+    ok &= require(earthquakeSpeechScript(severe).contains(QStringLiteral("最大震度5弱")), "speech preserves official intensity");
+    ok &= require(gate.shouldAnnounce(severe, true, now), "first earthquake is announced");
+    ok &= require(!gate.shouldAnnounce(severe, true, now + 60000), "identical severe report suppressed within two minutes");
+    ok &= require(!gate.shouldAnnounce(severe, false, now + 120000), "unhealthy feed cannot repeat");
+    ok &= require(gate.shouldAnnounce(severe, true, now + 120000), "severe report repeat after two minutes");
+    auto corrected = severe;
+    corrected.intensity = QStringLiteral("6弱");
+    corrected.level = 7;
+    ok &= require(gate.shouldAnnounce(corrected, true, now + 121000), "corrected intensity announced immediately");
+    ok &= require(!gate.shouldAnnounce(corrected, true, now + 16 * 60000), "expired report cannot repeat");
     if (!ok)
         return 1;
 

@@ -2,6 +2,7 @@
 
 #include "program-scheduler.hpp"
 #include "comment-speech-service.hpp"
+#include "earthquake-speech.hpp"
 #include "video-request-queue.hpp"
 
 #include <obs.h>
@@ -51,6 +52,7 @@ private:
 	void stopProgram();
 	void updateProgramState();
 	void handleAlerts(const QStringList &items);
+	void updateEarthquakeSpeech();
 	bool applyScene(const QString &sceneName);
 
 	InfoDataService *m_dataService = nullptr;
@@ -60,6 +62,10 @@ private:
 	VideoRequestQueue m_videoQueue;
 	CommentSpeechService *m_commentSpeech = nullptr;
 	QCheckBox *m_commentSpeechEnabled = nullptr;
+	QCheckBox *m_earthquakeSpeechEnabled = nullptr;
+	QLabel *m_earthquakeSpeechStatus = nullptr;
+	EarthquakeSpeechGate m_earthquakeSpeechGate;
+	bool m_earthquakeSpeechActive = false;
 	QSpinBox *m_commentSpeechRate = nullptr;
 	QSpinBox *m_commentSpeechVolume = nullptr;
 	QLineEdit *m_commentSpeechNgWords = nullptr;

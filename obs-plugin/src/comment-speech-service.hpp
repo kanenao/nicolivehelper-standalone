@@ -20,6 +20,7 @@ public:
 	void setRate(int rate);
 	void setVolume(int volume);
 	void enqueue(const QString &text);
+	bool speakPriority(const QString &text);
 	void stop();
 
 signals:

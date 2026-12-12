@@ -62,7 +62,7 @@ bool CommentSpeechService::initialize()
 		reinterpret_cast<void **>(&voiceCategory));
 	if (SUCCEEDED(categoryResult) && voiceCategory) {
 		if (SUCCEEDED(voiceCategory->SetId(SPCAT_VOICES, FALSE)))
-			voiceCategory->EnumTokens(nullptr, nullptr, &voices);
+			voiceCategory->EnumTokens(L"Language=411", nullptr, &voices);
 		voiceCategory->Release();
 	}
 	if (voices) {
@@ -72,19 +72,10 @@ bool CommentSpeechService::initialize()
 				ISpObjectToken *token = nullptr;
 				if (FAILED(voices->Item(index, &token)) || !token)
 					continue;
-				WCHAR *language = nullptr;
-				if (SUCCEEDED(token->GetStringValue(L"Language", &language)) && language) {
-					const QString languageTag = QString::fromWCharArray(language);
-					CoTaskMemFree(language);
-					if (languageTag.contains(QStringLiteral("411"), Qt::CaseInsensitive)) {
-						japaneseVoiceSelected = SUCCEEDED(m_voice->SetVoice(token));
-						token->Release();
-						if (japaneseVoiceSelected)
-							break;
-						continue;
-					}
-				}
+				japaneseVoiceSelected = SUCCEEDED(m_voice->SetVoice(token));
 				token->Release();
+				if (japaneseVoiceSelected)
+					break;
 			}
 		}
 		voices->Release();
@@ -137,13 +128,34 @@ void CommentSpeechService::enqueue(const QString &text)
 		m_pumpTimer->start();
 }
 
+bool CommentSpeechService::speakPriority(const QString &text)
+{
+    if (text.trimmed().isEmpty() || !initialize())
+        return false;
+    m_pending.clear();
+    m_pumpTimer->stop();
+#ifdef _WIN32
+    const QString plain = text.left(600);
+    const HRESULT result = m_voice->Speak(
+        reinterpret_cast<const WCHAR *>(plain.utf16()),
+        SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
+    if (FAILED(result)) {
+        emit statusChanged(QStringLiteral("優先アナウンスの再生に失敗しました"));
+        return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 void CommentSpeechService::stop()
 {
 	m_pending.clear();
 	m_pumpTimer->stop();
 #ifdef _WIN32
 	if (m_voice)
-		m_voice->Speak(L"", SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
+		m_voice->Speak(L"", SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
 #endif
 }
 
