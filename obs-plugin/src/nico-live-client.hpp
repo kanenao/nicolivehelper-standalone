@@ -10,7 +10,7 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
-class QWebSocket;
+class NicoWatchSocket;
 
 class NicoLiveClient final : public QObject {
 	Q_OBJECT
@@ -45,7 +45,7 @@ private:
 	bool isAllowedStreamUri(const QString &url) const;
 
 	QNetworkAccessManager *m_network = nullptr;
-	QWebSocket *m_watchSocket = nullptr;
+	NicoWatchSocket *m_watchSocket = nullptr;
 	QNetworkReply *m_pageReply = nullptr;
 	QNetworkReply *m_messageReply = nullptr;
 	QTimer *m_keepSeatTimer = nullptr;

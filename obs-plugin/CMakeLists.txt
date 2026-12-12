@@ -15,7 +15,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
@@ -26,7 +26,6 @@ target_link_libraries(
     Qt6::Gui
     Qt6::Widgets
     Qt6::Network
-    Qt6::WebSockets
 )
 
 target_sources(
@@ -45,6 +44,8 @@ target_sources(
     src/nico-protocol.hpp
     src/nico-live-client.cpp
     src/nico-live-client.hpp
+    src/nico-watch-socket.cpp
+    src/nico-watch-socket.hpp
     src/info-overlay-source.cpp
 )
 

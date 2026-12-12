@@ -1,8 +1,8 @@
 #include "nico-live-client.hpp"
 
 #include "nico-protocol.hpp"
+#include "nico-watch-socket.hpp"
 
-#include <QAbstractSocket>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonObject>
@@ -14,7 +14,6 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
-#include <QWebSocket>
 
 namespace {
 constexpr qsizetype kMaxWatchPageBytes = 8 * 1024 * 1024;
@@ -73,7 +72,7 @@ QString safeCommentText(QString value)
 NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 {
 	m_network = new QNetworkAccessManager(this);
-	m_watchSocket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+	m_watchSocket = new NicoWatchSocket(this);
 	m_keepSeatTimer = new QTimer(this);
 	m_reconnectTimer = new QTimer(this);
 	m_messageReconnectTimer = new QTimer(this);
@@ -81,12 +80,12 @@ NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 	m_messageReconnectTimer->setSingleShot(true);
 
 	connect(m_keepSeatTimer, &QTimer::timeout, this, [this]() {
-		if (m_watchSocket->state() == QAbstractSocket::ConnectedState)
+		if (m_watchSocket->isConnected())
 			m_watchSocket->sendTextMessage(QStringLiteral("{\"type\":\"keepSeat\"}"));
 	});
 	connect(m_reconnectTimer, &QTimer::timeout, this, &NicoLiveClient::fetchWatchPage);
 	connect(m_messageReconnectTimer, &QTimer::timeout, this, &NicoLiveClient::openMessageStream);
-	connect(m_watchSocket, &QWebSocket::connected, this, [this]() {
+	connect(m_watchSocket, &NicoWatchSocket::connected, this, [this]() {
 		m_reconnectAttempts = 0;
 		const QJsonObject stream{
 			{QStringLiteral("quality"), QStringLiteral("abr")},
@@ -111,9 +110,9 @@ NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 			QJsonDocument(start).toJson(QJsonDocument::Compact)));
 		setStatus(QStringLiteral("ニコニコ視聴セッションに接続しました。映像・コメントを待機中"));
 	});
-	connect(m_watchSocket, &QWebSocket::textMessageReceived, this,
+	connect(m_watchSocket, &NicoWatchSocket::textMessageReceived, this,
 		[this](const QString &message) { handleWatchMessage(message); });
-	connect(m_watchSocket, &QWebSocket::disconnected, this, [this]() {
+	connect(m_watchSocket, &NicoWatchSocket::disconnected, this, [this]() {
 		m_keepSeatTimer->stop();
 		if (m_ignoreNextDisconnect) {
 			m_ignoreNextDisconnect = false;
@@ -168,7 +167,7 @@ void NicoLiveClient::disconnectFromLive()
 	m_reconnectTimer->stop();
 	m_messageReconnectTimer->stop();
 	abortHttpStreams();
-	if (m_watchSocket && m_watchSocket->state() != QAbstractSocket::UnconnectedState) {
+	if (m_watchSocket && !m_watchSocket->isUnconnected()) {
 		m_ignoreNextDisconnect = true;
 		m_watchSocket->abort();
 	}
@@ -293,7 +292,7 @@ void NicoLiveClient::openWatchSocket(const QString &url)
 {
 	if (m_manualStop || !isAllowedWatchSocket(url))
 		return;
-	if (m_watchSocket->state() != QAbstractSocket::UnconnectedState)
+	if (!m_watchSocket->isUnconnected())
 		m_watchSocket->abort();
 	m_watchSocket->open(QUrl(url));
 	setStatus(QStringLiteral("%1 の視聴セッションに接続中").arg(m_liveId));
