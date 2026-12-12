@@ -158,10 +158,18 @@ function normalizeRankings(payload, now = Date.now()) {
     if (!frame || frame.status !== 'ok' || !Array.isArray(frame.entries) || !fetchedAt || fetchedAt > now + 30000 || now - fetchedAt > 15 * 60 * 1000) continue;
     frameTimes.push(fetchedAt);
     const rows = frame.entries.filter(row => row && typeof row.id === 'string').map(row => {
+      const estimateAt = Number(row.nicoConcurrentEstimate && row.nicoConcurrentEstimate.at);
+      const activeAt = Number(row.activeEstimateAt);
       const viewers = platform === 'nico'
-        ? Number((row.nicoConcurrentEstimate && row.nicoConcurrentEstimate.value) ?? row.viewers)
+        ? (Number.isFinite(estimateAt) && estimateAt <= now + 30000 && now - estimateAt <= 180000
+          ? Number(row.nicoConcurrentEstimate.value)
+          : null)
         : Number(row.viewers);
-      const active = platform === 'nico' ? Number(row.activeEstimate) : Number(row.activeUsers);
+      const active = platform === 'nico'
+        ? (Number.isFinite(activeAt) && activeAt <= now + 30000 && now - activeAt <= 180000
+          ? Number(row.activeEstimate)
+          : null)
+        : (row.activePartial !== true && row.activeWindowSeconds === 600 ? Number(row.activeUsers) : null);
       return {
         platform,
         id: row.id,
