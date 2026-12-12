@@ -2,6 +2,7 @@
 
 #include "info-data-service.hpp"
 #include "live-info-state.hpp"
+#include "nico-live-client.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs.h>
@@ -21,6 +22,7 @@
 #include <QSettings>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QVariantList>
@@ -124,6 +126,27 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	settingsLayout->addWidget(m_rankingApiEdit);
 	settingsLayout->addWidget(applyButton);
 	root->addWidget(settingsBox);
+
+	auto *nicoBox = new QGroupBox(QStringLiteral("ニコニコ生放送｜映像・音声ミラー／コメント"), this);
+	auto *nicoLayout = new QVBoxLayout(nicoBox);
+	auto *liveIdCaption = new QLabel(QStringLiteral("番組ID（例：lv123456789）"), nicoBox);
+	m_nicoLiveIdEdit = new QLineEdit(nicoBox);
+	m_nicoLiveIdEdit->setPlaceholderText(QStringLiteral("lv123456789"));
+	auto *nicoControlRow = new QHBoxLayout();
+	auto *nicoConnectButton = new QPushButton(QStringLiteral("接続・ミラー開始"), nicoBox);
+	auto *nicoDisconnectButton = new QPushButton(QStringLiteral("切断"), nicoBox);
+	nicoControlRow->addWidget(nicoConnectButton);
+	nicoControlRow->addWidget(nicoDisconnectButton);
+	m_nicoStatusLabel = makeSectionLabel(QStringLiteral("未接続"), nicoBox);
+	m_nicoCommentsLabel = makeSectionLabel(QStringLiteral("コメント受信待ち"), nicoBox);
+	m_nicoCommentsLabel->setMinimumHeight(72);
+	nicoLayout->addWidget(liveIdCaption);
+	nicoLayout->addWidget(m_nicoLiveIdEdit);
+	nicoLayout->addLayout(nicoControlRow);
+	nicoLayout->addWidget(m_nicoStatusLabel);
+	nicoLayout->addWidget(new QLabel(QStringLiteral("最新コメント"), nicoBox));
+	nicoLayout->addWidget(m_nicoCommentsLabel);
+	root->addWidget(nicoBox);
 
 	auto *programBox = new QGroupBox(QStringLiteral("24時間自動番組制御"), this);
 	auto *programLayout = new QVBoxLayout(programBox);
@@ -255,6 +278,8 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		QStringLiteral("https://kanachin-app-collection.kanenao0224.workers.dev")).toString());
 
 	m_dataService = new InfoDataService(this);
+	m_nicoClient = new NicoLiveClient(this);
+	m_nicoLiveIdEdit->setText(settings.value(QStringLiteral("niconico/lastLiveId")).toString());
 	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text(),
 				 m_rankingApiEdit->text());
 
@@ -286,6 +311,32 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_programTimer = new QTimer(this);
 	m_programTimer->setInterval(1000);
 	connect(m_programTimer, &QTimer::timeout, this, &KanachinInfoDock::updateProgramState);
+
+	connect(nicoConnectButton, &QPushButton::clicked, this, [this]() {
+		const QString liveId = m_nicoLiveIdEdit->text().trimmed();
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("niconico/lastLiveId"), liveId);
+		settings.sync();
+		m_nicoClient->connectToLive(liveId);
+	});
+	connect(nicoDisconnectButton, &QPushButton::clicked, this, [this]() {
+		m_nicoClient->disconnectFromLive();
+		stopNicoMediaSource();
+	});
+	connect(m_nicoClient, &NicoLiveClient::statusChanged, this,
+		[this](const QString &status) { m_nicoStatusLabel->setText(status); });
+	connect(m_nicoClient, &NicoLiveClient::commentReceived, this,
+		[this](const QString &comment) {
+			m_recentNicoComments.prepend(comment);
+			while (m_recentNicoComments.size() > 8)
+				m_recentNicoComments.removeLast();
+			m_nicoCommentsLabel->setText(m_recentNicoComments.join(QStringLiteral("\n")));
+			liveInfoState().setComments(m_recentNicoComments);
+		});
+	connect(m_nicoClient, &NicoLiveClient::videoStreamUrlChanged, this,
+		[this](const QString &url) { attachNicoMediaSource(url); });
+	connect(m_nicoClient, &NicoLiveClient::broadcastEnded, this,
+		[this]() { stopNicoMediaSource(); });
 
 	connect(applyButton, &QPushButton::clicked, this, [this]() {
 		applySettings();
@@ -350,6 +401,76 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_clockLabel->setText(
 		QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60)
 			.toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
+}
+
+KanachinInfoDock::~KanachinInfoDock()
+{
+	if (m_nicoClient)
+		m_nicoClient->disconnectFromLive();
+	stopNicoMediaSource();
+	if (m_nicoMediaSource) {
+		obs_source_release(m_nicoMediaSource);
+		m_nicoMediaSource = nullptr;
+	}
+}
+
+void KanachinInfoDock::attachNicoMediaSource(const QString &url)
+{
+	const QUrl parsed(url);
+	if (!parsed.isValid() || parsed.scheme() != QStringLiteral("https")
+	    || !(parsed.host().endsWith(QStringLiteral(".dmc.nico"))
+		 || parsed.host().endsWith(QStringLiteral(".nicovideo.jp")))
+	    || !parsed.path().contains(QStringLiteral("/hlslive/"))) {
+		m_nicoStatusLabel->setText(QStringLiteral("映像URLの安全性を確認できないため、OBSへ追加しません"));
+		return;
+	}
+
+	obs_data_t *settings = obs_data_create();
+	const QByteArray encodedUrl = url.toUtf8();
+	obs_data_set_string(settings, "input", encodedUrl.constData());
+	obs_data_set_bool(settings, "is_local_file", false);
+	obs_data_set_bool(settings, "loop", false);
+	obs_data_set_bool(settings, "clear_on_media_end", true);
+	obs_data_set_bool(settings, "close_when_inactive", false);
+	obs_data_set_bool(settings, "restart_on_activate", false);
+	obs_data_set_bool(settings, "hw_decode", true);
+	obs_data_set_int(settings, "buffering_mb", 2);
+
+	if (m_nicoMediaSource) {
+		obs_source_update(m_nicoMediaSource, settings);
+		obs_data_release(settings);
+		m_nicoStatusLabel->setText(QStringLiteral("ニコニコ映像・音声をOBSメディアソースへ更新しました"));
+		return;
+	}
+
+	m_nicoMediaSource = obs_source_create(
+		"ffmpeg_source", "KANACHIN NICO LIVE MIRROR", settings, nullptr);
+	obs_data_release(settings);
+	if (!m_nicoMediaSource) {
+		m_nicoStatusLabel->setText(
+			QStringLiteral("OBSのメディアソースを作成できません。OBS標準のメディアソース機能を確認してください"));
+		return;
+	}
+
+	obs_source_t *currentSceneSource = obs_frontend_get_current_scene();
+	obs_scene_t *scene = currentSceneSource ? obs_scene_from_source(currentSceneSource) : nullptr;
+	if (!scene || !obs_scene_add(scene, m_nicoMediaSource)) {
+		if (currentSceneSource)
+			obs_source_release(currentSceneSource);
+		obs_source_release(m_nicoMediaSource);
+		m_nicoMediaSource = nullptr;
+		m_nicoStatusLabel->setText(QStringLiteral("現在のOBSシーンにミラーソースを追加できません"));
+		return;
+	}
+	obs_source_release(currentSceneSource);
+	m_nicoStatusLabel->setText(
+		QStringLiteral("ニコニコ映像・音声を現在のOBSシーンへ追加しました（音声も含む）"));
+}
+
+void KanachinInfoDock::stopNicoMediaSource()
+{
+	if (m_nicoMediaSource)
+		obs_source_media_stop(m_nicoMediaSource);
 }
 
 void KanachinInfoDock::applySettings()

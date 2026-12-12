@@ -2,10 +2,13 @@
 
 #include "program-scheduler.hpp"
 
+#include <obs.h>
+
 #include <QStringList>
 #include <QWidget>
 
 class InfoDataService;
+class NicoLiveClient;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -18,11 +21,14 @@ class QTimer;
 class KanachinInfoDock final : public QWidget {
 public:
 	explicit KanachinInfoDock(QWidget *parent = nullptr);
+	~KanachinInfoDock() override;
 
 	void setStreamingState(bool streaming);
 
 private:
 	void applySettings();
+	void attachNicoMediaSource(const QString &url);
+	void stopNicoMediaSource();
 	void refreshSceneChoices();
 	void addProgramScene();
 	void removeProgramScene();
@@ -35,6 +41,12 @@ private:
 	bool applyScene(const QString &sceneName);
 
 	InfoDataService *m_dataService = nullptr;
+	NicoLiveClient *m_nicoClient = nullptr;
+	obs_source_t *m_nicoMediaSource = nullptr;
+	QLineEdit *m_nicoLiveIdEdit = nullptr;
+	QLabel *m_nicoStatusLabel = nullptr;
+	QLabel *m_nicoCommentsLabel = nullptr;
+	QStringList m_recentNicoComments;
 	QLabel *m_clockLabel = nullptr;
 	QLabel *m_streamingLabel = nullptr;
 	QLabel *m_serviceStatusLabel = nullptr;
