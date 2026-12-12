@@ -33,7 +33,11 @@ public:
 
 static QList<OfficialGiftStanding> parseOfficialGiftPayload(const QByteArray &payload, qint64 now, qint64 *expiry = nullptr);
 
+    static EarthquakeReport parseEarthquakePayload(const QByteArray &payload, qint64 now);
+    static QString parseRegionalForecast(const QByteArray &payload, const QString &areaCode);
+
 signals:
+    void earthquakeChanged(const QString &text, bool severe);
 	void weatherChanged(const QString &text);
 	void newsChanged(const QStringList &headlines);
 	void alertsChanged(const QStringList &alerts);
@@ -54,6 +58,8 @@ private:
 	void refreshReviewedAi();
 	void clearReviewedAi();
 	void refreshOfficialGifts();
+    void refreshNationwideWeather();
+    void refreshEarthquakes();
 	void setStatus(const QString &text);
 
 	QNetworkAccessManager m_network;
@@ -63,6 +69,10 @@ private:
 	QTimer m_rankingTimer;
 	QTimer m_reviewedAiTimer;
 	QTimer m_officialGiftTimer;
+    QTimer m_earthquakeTimer;
+    bool m_earthquakePending = false;
+    bool m_nationwidePending = false;
+    quint64 m_disasterGeneration = 0;
 	bool m_officialGiftPending = false;
 	QTimer m_reviewedAiExpiryTimer;
 	quint64 m_reviewedAiGeneration = 0;

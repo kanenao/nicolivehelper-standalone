@@ -3,6 +3,25 @@
 #include <QMutexLocker>
 #include <QDateTime>
 
+QString EarthquakeReport::text() const
+{
+    const QString time = QDateTime::fromMSecsSinceEpoch(occurredAt).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("MM/dd HH:mm"));
+    return QStringLiteral("%1頃｜%2｜最大震度 %3%4").arg(time, region.isEmpty() ? QStringLiteral("震源未発表") : region, intensity,
+        magnitude.isEmpty() ? QString() : QStringLiteral("｜M %1").arg(magnitude));
+}
+
+void LiveInfoState::setNationwideWeather(const QStringList &value)
+{
+    QMutexLocker lock(&m_mutex);
+    m_state.nationwideWeather = value;
+}
+void LiveInfoState::setEarthquake(const EarthquakeReport &value, bool healthy)
+{
+    QMutexLocker lock(&m_mutex);
+    m_state.earthquake = value;
+    m_state.earthquakeFeedHealthy = healthy;
+}
+
 void LiveInfoState::setWeather(const QString &value)
 {
 	QMutexLocker lock(&m_mutex);
@@ -76,7 +95,12 @@ LiveInfoSnapshot LiveInfoState::snapshot() const
 	}
 	if (result.officialGiftsExpiresAt <= QDateTime::currentMSecsSinceEpoch())
 		result.officialGifts.clear();
-	return result;
+	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 duration = result.earthquake.severe() ? 15 * 60 * 1000 : 5 * 60 * 1000;
+    if (result.earthquake.reportedAt <= 0 || now < result.earthquake.reportedAt ||
+        now - result.earthquake.reportedAt >= duration)
+        result.earthquake = {};
+    return result;
 }
 
 LiveInfoState &liveInfoState()

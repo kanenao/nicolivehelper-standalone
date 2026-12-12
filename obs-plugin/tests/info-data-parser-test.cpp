@@ -190,6 +190,19 @@ int main()
         "stale feed must not trigger commentary");
     testState.setOfficialGifts(gifts, now - 1);
     ok &= require(testState.snapshot().officialGifts.isEmpty(), "expired gift commentary must be cleared");
+    const auto quakeTime = QDateTime::fromMSecsSinceEpoch(now - 60000).toOffsetFromUtc(9 * 60 * 60).toString(Qt::ISODate);
+    const auto originTime = QDateTime::fromMSecsSinceEpoch(now - 120000).toOffsetFromUtc(9 * 60 * 60).toString(Qt::ISODate);
+    QJsonObject quake{{"eid","20261212010101"},{"ttl","震源・震度情報"},{"rdt",quakeTime},{"at",originTime},{"anm","テスト地域"},{"maxi","5-"},{"mag","5.0"}};
+    const auto quakePayload = [&] { return QJsonDocument(QJsonArray{quake}).toJson(); };
+    ok &= require(InfoDataService::parseEarthquakePayload(quakePayload(), now).severe(), "5 weak must trigger special program");
+    quake.insert("maxi", "4");
+    ok &= require(!InfoDataService::parseEarthquakePayload(quakePayload(), now).severe(), "4 must not trigger special program");
+    quake.insert("maxi", "5+");
+    quake.insert("ift", "取消");
+    ok &= require(InfoDataService::parseEarthquakePayload(quakePayload(), now).level == 0, "cancelled report must not trigger");
+    quake.remove("ift");
+    ok &= require(InfoDataService::parseEarthquakePayload(quakePayload(), now + 3600000).level == 0, "old report must not trigger");
+    ok &= require(InfoDataService::parseRegionalForecast(forecast, QStringLiteral("270000")).contains(QStringLiteral("晴れ")), "regional forecast should preserve area weather");
     if (!ok)
         return 1;
 

@@ -194,7 +194,8 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     const bool automatic = selected == Auto || selected == Station;
     const Slot slot = selected == Station ? stationSlotAt(seconds) : slotAt(seconds);
     const Mode baseMode = automatic ? slot.mode : selected;
-    const Mode mode = baseMode == Ranking && !state.officialGifts.isEmpty() && (seconds / 30) % 2 == 0
+    const bool quakeSpecial = state.earthquake.severe();
+    const Mode mode = quakeSpecial ? Bulletins : baseMode == Ranking && !state.officialGifts.isEmpty() && (seconds / 30) % 2 == 0
         ? GiftEvent : baseMode;
     const QColor navy(QStringLiteral("#102b49")), blue(QStringLiteral("#146aa3")), pale(QStringLiteral("#eaf1f7"));
     const QColor ink(QStringLiteral("#162d45")), white(Qt::white);
@@ -209,12 +210,24 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     p.fillRect(QRect(1664, 28, 218, 56), state.streaming ? QColor("#b92d39") : QColor("#466079"));
     broadcastText(p, QRect(1690, 28, 182, 56), state.streaming ? QStringLiteral("● LIVE") : QStringLiteral("待機中"), 32, white, true);
     p.fillRect(QRect(32, 132, 1270, 82), blue);
-    const QString sectionTitle = selected == Station
+    const QString sectionTitle = quakeSpecial ? QStringLiteral("地震情報｜緊急特別番組") : selected == Station
         ? QStringLiteral("%1  /  %2").arg(QString::fromLatin1(daypartAt(seconds).name), programLabel(mode))
         : programLabel(mode);
     broadcastText(p, QRect(60, 137, 1200, 70), sectionTitle, 43, white, true);
     p.fillRect(QRect(32, 214, 1270, 644), white);
-    if (mode == Weather) {
+    if (quakeSpecial) {
+        const QColor red("#b52733");
+        p.fillRect(QRect(32, 132, 1270, 82), red);
+        broadcastText(p, QRect(60, 137, 1200, 70), QStringLiteral("地震情報｜緊急特別番組"), 43, white, true);
+        broadcastText(p, QRect(76, 245, 1180, 120), QStringLiteral("最大震度 %1").arg(state.earthquake.intensity), 84, red, true);
+        broadcastText(p, QRect(76, 380, 1180, 200), state.earthquake.text(), 52, ink, true);
+        broadcastText(p, QRect(76, 594, 1180, 180), QStringLiteral("身の安全を確保し、気象庁・自治体の最新情報を確認してください。\nこれは観測された地震情報です。緊急地震速報ではありません。"), 35, ink);
+    } else if (mode == Weather && !state.nationwideWeather.isEmpty()) {
+        broadcastText(p, QRect(72, 230, 1180, 68), QStringLiteral("全国の天気｜主要10地域"), 42, blue, true);
+        const int page = headlineIndex(seconds, 2);
+        const QStringList regions = state.nationwideWeather.mid(page * 5, 5);
+        drawCard(p, QRect(56, 308, 1222, 520), page == 0 ? QStringLiteral("北日本・東日本") : QStringLiteral("西日本・沖縄"), blue, regions, 5);
+    } else if (mode == Weather) {
         const QStringList fields = state.weather.split(QStringLiteral("｜"), Qt::SkipEmptyParts);
         broadcastText(p, QRect(78, 240, 1178, 110), fields.isEmpty() ? QStringLiteral("予報データ取得待ち") : fields.first(), 52, blue, true);
         broadcastText(p, QRect(78, 360, 1178, 220), fields.size() > 1 ? fields.at(1) : QStringLiteral("気象庁の地域別予報を表示します"), 72, ink, true);
@@ -300,12 +313,17 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     drawCard(p, QRect(1324, 478, 564, 380), QStringLiteral("ニュース見出し"), blue,
              state.news.isEmpty() ? QStringList{QStringLiteral("取得待ち")} : state.news, 4);
     p.fillRect(QRect(32, 878, 1856, 74), navy);
-    const QString next = automatic
+    const QString next = quakeSpecial ? QStringLiteral("通常番組を中断中｜気象庁の最新発表をご確認ください") : automatic
         ? QStringLiteral("NEXT %1　｜　切替 %2　｜　残り %3:%4")
             .arg(programLabel(slot.next), now.addSecs(slot.remaining).toString(QStringLiteral("HH:mm:ss")))
             .arg(slot.remaining / 60, 2, 10, QChar('0')).arg(slot.remaining % 60, 2, 10, QChar('0'))
         : QStringLiteral("固定番組モード");
     broadcastText(p, QRect(56, 878, 1808, 74), next, 34, white, true);
+    if (state.earthquake.level > 0) {
+        p.fillRect(QRect(32, 878, 1856, 74), state.earthquake.level >= 4 ? QColor("#a72431") : navy);
+        broadcastText(p, QRect(48, 878, 1822, 74),
+            QStringLiteral("地震情報｜%1%2").arg(state.earthquake.text(), state.earthquakeFeedHealthy ? QString() : QStringLiteral("（更新確認できず）")), 31, white, true);
+    }
     broadcastText(p, QRect(36, 966, 1848, 44), QStringLiteral("取得状況：%1").arg(state.serviceStatus.isEmpty() ? QStringLiteral("未取得") : state.serviceStatus), 24, ink);
     broadcastText(p, QRect(36, 1010, 1848, 46), QStringLiteral("気象庁公開フィード・設定済みRSS・独自ランキング｜掲載情報は緊急地震速報の代替ではありません。"), 23, ink);
     p.end();
@@ -406,7 +424,7 @@ void overlayTick(void *opaque, float)
 	}
 
 	const auto state = liveInfoState().snapshot();
-	QImage image = mode == BroadcastProgram::Overview ? renderOverlay(title, state) : renderBroadcast(title, state, mode, now);
+	QImage image = mode == BroadcastProgram::Overview && !state.earthquake.severe() ? renderOverlay(title, state) : renderBroadcast(title, state, mode, now);
 	{
 		QMutexLocker lock(&data->mutex);
 		data->image = std::move(image);
@@ -473,6 +491,8 @@ struct InfoTickerSource {
 QString tickerMessage(const LiveInfoSnapshot &state, bool includeComments)
 {
 	QStringList items;
+	if (state.earthquake.level > 0)
+		return QStringLiteral("【地震情報｜気象庁】%1%2").arg(state.earthquake.text(), state.earthquakeFeedHealthy ? QString() : QStringLiteral("（更新確認できず）"));
 	for (const QString &item : state.alerts) {
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【気象庁速報】%1").arg(item));

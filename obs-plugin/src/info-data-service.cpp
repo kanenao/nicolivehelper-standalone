@@ -10,6 +10,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSet>
+#include <QHash>
 #include <QUrl>
 #include <QXmlStreamReader>
 
@@ -108,6 +109,9 @@ InfoDataService::InfoDataService(QObject *parent)
 	: QObject(parent), m_network()
 {
 	m_weatherTimer.setInterval(30 * 60 * 1000);
+    m_earthquakeTimer.setInterval(60 * 1000);
+    connect(&m_earthquakeTimer, &QTimer::timeout, this, &InfoDataService::refreshEarthquakes);
+    connect(&m_weatherTimer, &QTimer::timeout, this, &InfoDataService::refreshNationwideWeather);
 	m_newsTimer.setInterval(5 * 60 * 1000);
 	m_alertTimer.setInterval(60 * 1000);
 	m_rankingTimer.setInterval(10 * 1000);
@@ -131,6 +135,9 @@ void InfoDataService::start()
 
 	m_running = true;
 	m_weatherTimer.start();
+    m_earthquakeTimer.start();
+    refreshNationwideWeather();
+    refreshEarthquakes();
 	m_newsTimer.start();
 	m_alertTimer.start();
 	m_rankingTimer.start();
@@ -152,6 +159,10 @@ void InfoDataService::stop()
 
 	m_running = false;
 	m_weatherTimer.stop();
+    m_earthquakeTimer.stop();
+    ++m_disasterGeneration;
+    liveInfoState().setEarthquake({}, false);
+    liveInfoState().setNationwideWeather({});
 	m_newsTimer.stop();
 	m_alertTimer.stop();
 	m_rankingTimer.stop();
@@ -253,6 +264,141 @@ void InfoDataService::request(const QUrl &url, qsizetype maxBytes,
 			}
 			success(*body);
 		});
+}
+
+QString InfoDataService::parseRegionalForecast(const QByteArray &payload, const QString &areaCode)
+{
+    const auto reports = QJsonDocument::fromJson(payload).array();
+    if (reports.isEmpty()) return {};
+    const auto report = reports.first().toObject();
+    const QString issued = formatJst(report.value(QStringLiteral("reportDatetime")).toString());
+    if (issued.isEmpty()) return {};
+    for (const auto &v : report.value(QStringLiteral("timeSeries")).toArray()) {
+        const auto series = v.toObject();
+        const auto times = series.value(QStringLiteral("timeDefines")).toArray();
+        if (times.isEmpty()) continue;
+        const auto target = QDateTime::fromString(times.first().toString(), Qt::ISODate);
+        if (!target.isValid()) continue;
+        for (const auto &a : series.value(QStringLiteral("areas")).toArray()) {
+            const auto area = a.toObject();
+            if (area.value(QStringLiteral("area")).toObject().value(QStringLiteral("code")).toString() != areaCode) continue;
+            const auto weather = area.value(QStringLiteral("weathers")).toArray();
+            if (weather.isEmpty() || weather.first().toString().trimmed().isEmpty()) continue;
+            return QStringLiteral("%1｜%2対象｜発表 %3").arg(cleanText(weather.first().toString(), 90),
+                target.toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("MM/dd HH:mm")), issued);
+        }
+    }
+    return {};
+}
+
+void InfoDataService::refreshNationwideWeather()
+{
+    if (!m_running || m_nationwidePending) return;
+    m_nationwidePending = true;
+    struct Region { const char *office; const char *area; const char *label; };
+    static const Region regions[] = {
+        {"016000","016010","札幌周辺"}, {"040000","040010","仙台周辺"},
+        {"130000","130010","東京地方"}, {"150000","150010","新潟周辺"},
+        {"230000","230010","名古屋周辺"}, {"270000","270000","大阪府"},
+        {"340000","340010","広島周辺"}, {"370000","370000","香川県"},
+        {"400000","400010","福岡周辺"}, {"471000","471010","沖縄本島中南部"}
+    };
+    const int count = static_cast<int>(sizeof(regions) / sizeof(regions[0]));
+    auto rows = std::make_shared<QStringList>();
+    for (int i = 0; i < count; ++i) rows->append(QString::fromUtf8(regions[i].label) + QStringLiteral("｜取得できません"));
+    auto remaining = std::make_shared<int>(count);
+    const auto generation = m_disasterGeneration;
+    for (int i = 0; i < count; ++i) {
+        const QString label = QString::fromUtf8(regions[i].label);
+        const QString area = QString::fromLatin1(regions[i].area);
+        const auto finish = [this, rows, remaining, generation]() {
+            if (--(*remaining) != 0) return;
+            m_nationwidePending = false;
+            if (m_running && generation == m_disasterGeneration)
+                liveInfoState().setNationwideWeather(*rows);
+        };
+        request(QUrl(QStringLiteral("https://www.jma.go.jp/bosai/forecast/data/forecast/%1.json").arg(QString::fromLatin1(regions[i].office))), kMaxWeatherBytes,
+            [rows, i, label, area, finish](const QByteArray &payload) {
+                const QString value = parseRegionalForecast(payload, area);
+                if (!value.isEmpty()) (*rows)[i] = label + QStringLiteral("｜") + value;
+                finish();
+            }, [finish](const QString &) { finish(); });
+    }
+}
+
+EarthquakeReport InfoDataService::parseEarthquakePayload(const QByteArray &payload, qint64 now)
+{
+    const auto rows = QJsonDocument::fromJson(payload).array();
+    if (rows.size() > 3000) return {};
+    const QStringList intensities = {QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"),
+        QStringLiteral("4"), QStringLiteral("5-"), QStringLiteral("5+"), QStringLiteral("6-"),
+        QStringLiteral("6+"), QStringLiteral("7")};
+    QHash<QString, QJsonObject> latest;
+    QHash<QString, qint64> dates;
+    for (const auto &v : rows) {
+        const auto row = v.toObject();
+        const QString id = row.value(QStringLiteral("eid")).toString();
+        const auto date = QDateTime::fromString(row.value(QStringLiteral("rdt")).toString(), Qt::ISODate);
+        if (!QRegularExpression(QStringLiteral("^[0-9]{14}$")).match(id).hasMatch() || !date.isValid()) continue;
+        const qint64 at = date.toMSecsSinceEpoch();
+        if (at > now || now - at >= 15 * 60 * 1000) continue;
+        const QString title = row.value(QStringLiteral("ttl")).toString();
+        if (title != QStringLiteral("震度速報") && title != QStringLiteral("震源・震度情報")
+            && title != QStringLiteral("各地の震度に関する情報") && title != QStringLiteral("震源・震度に関する情報")
+            && row.value(QStringLiteral("ift")).toString() != QStringLiteral("取消")) continue;
+        if (!dates.contains(id) || at > dates.value(id) ||
+            (at == dates.value(id) && row.value(QStringLiteral("ift")).toString() == QStringLiteral("取消"))) {
+            dates.insert(id, at);
+            latest.insert(id, row);
+        }
+    }
+    EarthquakeReport best;
+    for (auto it = latest.cbegin(); it != latest.cend(); ++it) {
+        const auto &row = it.value();
+        if (row.value(QStringLiteral("ift")).toString() == QStringLiteral("取消")) continue;
+        const QString raw = row.value(QStringLiteral("maxi")).toString();
+        const int level = static_cast<int>(intensities.indexOf(raw)) + 1;
+        const qint64 report = dates.value(it.key());
+        auto occurred = QDateTime::fromString(row.value(QStringLiteral("at")).toString(), Qt::ISODate);
+        if (!occurred.isValid()) continue;
+        const qint64 origin = occurred.toMSecsSinceEpoch();
+        if (level <= 0 || origin > report || now - origin >= 30 * 60 * 1000 ||
+            now - report >= (level >= 5 ? 15 : 5) * 60 * 1000) continue;
+        if (best.level && ((best.severe() && level < 5) ||
+            (best.severe() == (level >= 5) && report <= best.reportedAt))) continue;
+        QString intensity = raw;
+        intensity.replace(QStringLiteral("-"), QStringLiteral("弱"));
+        intensity.replace(QStringLiteral("+"), QStringLiteral("強"));
+        QString mag = row.value(QStringLiteral("mag")).toString();
+        if (!QRegularExpression(QStringLiteral("^[0-9]{1,2}(\\.[0-9])?$")).match(mag).hasMatch()) mag.clear();
+        best = {it.key(), cleanText(row.value(QStringLiteral("anm")).toString(), 80), intensity, mag, origin, report, level};
+    }
+    return best;
+}
+
+void InfoDataService::refreshEarthquakes()
+{
+    if (!m_running || m_earthquakePending) return;
+    m_earthquakePending = true;
+    const auto generation = m_disasterGeneration;
+    request(QUrl(QStringLiteral("https://www.jma.go.jp/bosai/quake/data/list.json")), kMaxFeedBytes,
+        [this, generation](const QByteArray &payload) {
+            m_earthquakePending = false;
+            if (!m_running || generation != m_disasterGeneration) return;
+            QJsonParseError error;
+            const auto document = QJsonDocument::fromJson(payload, &error);
+            if (error.error != QJsonParseError::NoError || !document.isArray()) {
+                liveInfoState().setEarthquake(liveInfoState().snapshot().earthquake, false);
+                return;
+            }
+            const auto report = parseEarthquakePayload(payload, QDateTime::currentMSecsSinceEpoch());
+            liveInfoState().setEarthquake(report, true);
+            emit earthquakeChanged(report.level > 0 ? report.eventId + QStringLiteral("｜") + report.text() : QString(), report.severe());
+        }, [this, generation](const QString &) {
+            m_earthquakePending = false;
+            if (m_running && generation == m_disasterGeneration)
+                liveInfoState().setEarthquake(liveInfoState().snapshot().earthquake, false);
+        });
 }
 
 void InfoDataService::refreshWeather()

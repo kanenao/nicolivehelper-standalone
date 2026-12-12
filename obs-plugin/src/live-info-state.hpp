@@ -26,8 +26,23 @@ struct OfficialGiftStanding {
     qint64 priorAt = 0;
 };
 
+struct EarthquakeReport {
+    QString eventId;
+    QString region;
+    QString intensity;
+    QString magnitude;
+    qint64 occurredAt = 0;
+    qint64 reportedAt = 0;
+    int level = 0;
+    bool severe() const { return level >= 5; }
+    QString text() const;
+};
+
 struct LiveInfoSnapshot {
 	QString weather;
+	QStringList nationwideWeather;
+	EarthquakeReport earthquake;
+	bool earthquakeFeedHealthy = false;
 	QString serviceStatus;
 	QStringList alerts;
 	QStringList news;
@@ -45,6 +60,8 @@ struct LiveInfoSnapshot {
 class LiveInfoState final {
 public:
 	void setWeather(const QString &value);
+	void setNationwideWeather(const QStringList &value);
+	void setEarthquake(const EarthquakeReport &value, bool healthy);
 	void setAlerts(const QStringList &value);
 	void setNews(const QStringList &value);
 	void setNicoRanking(const QStringList &value);

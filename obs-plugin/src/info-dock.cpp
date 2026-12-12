@@ -283,7 +283,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_emergencyDurationSpin->setRange(1, 60);
 	m_emergencyDurationSpin->setValue(3);
 	m_emergencyDurationSpin->setSuffix(QStringLiteral(" 分"));
-	emergencyRow->addWidget(new QLabel(QStringLiteral("速報時の割り込みシーン"), programBox));
+	emergencyRow->addWidget(new QLabel(QStringLiteral("震度5弱以上の割り込みシーン"), programBox));
 	emergencyRow->addWidget(m_emergencySceneSelector, 1);
 	emergencyRow->addWidget(m_emergencyDurationSpin);
 	programLayout->addLayout(emergencyRow);
@@ -545,9 +545,14 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 			m_alertsLabel->setText(items.isEmpty()
 				? QStringLiteral("現在、対象となる速報はありません（取得済み）")
 				: items.join(QStringLiteral("\n")));
-			handleAlerts(items);
+// Generic bulletin titles alone cannot determine earthquake severity.
 		});
-	connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
+	connect(m_dataService, &InfoDataService::earthquakeChanged, this,
+        [this](const QString &text, bool severe) {
+            if (severe && !text.isEmpty())
+                handleAlerts(QStringList{text});
+        });
+    connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
 		[this](const QString &text) {
 			m_serviceStatusLabel->setText(QStringLiteral("状態：%1").arg(text));
 		});
@@ -1102,7 +1107,6 @@ void KanachinInfoDock::handleAlerts(const QStringList &items)
 		m_seenAlertItems.removeFirst();
 	if (!m_alertBaselineEstablished) {
 		m_alertBaselineEstablished = true;
-		return;
 	}
 	if (!newItem)
 		return;
