@@ -264,10 +264,10 @@ void overlayRender(void *opaque, gs_effect_t *effect)
 	if (!data->texture)
 		return;
 
-	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
-	if (!image)
+	gs_eparam_t *imageParam = gs_effect_get_param_by_name(effect, "image");
+	if (!imageParam)
 		return;
-	gs_effect_set_texture(image, data->texture);
+	gs_effect_set_texture(imageParam, data->texture);
 	while (gs_effect_loop(effect, "Draw"))
 		gs_draw_sprite(data->texture, 0, kOverlayWidth, kOverlayHeight);
 }
