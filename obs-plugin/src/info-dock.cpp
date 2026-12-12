@@ -167,7 +167,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	programLayout->addLayout(emergencyRow);
 
 	m_autoStartOnStreaming = new QCheckBox(
-		QStringLiteral("OBS配信開始時に番組ローテーションを自動開始"), programBox);
+		QStringLiteral("OBS配信開始時に情報取得・番組ローテーションを自動開始"), programBox);
 	m_autoStartOnStreaming->setChecked(true);
 	programLayout->addWidget(m_autoStartOnStreaming);
 
@@ -584,9 +584,19 @@ void KanachinInfoDock::handleAlerts(const QStringList &items)
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
-	if (streaming && m_autoStartOnStreaming && m_autoStartOnStreaming->isChecked()
-	    && !m_programScheduler.isRunning()) {
-		startProgram();
+	if (streaming && m_autoStartOnStreaming && m_autoStartOnStreaming->isChecked()) {
+		if (m_dataService && !m_dataService->isRunning()) {
+			applySettings();
+			m_dataService->start();
+			if (m_startButton)
+				m_startButton->setEnabled(false);
+			if (m_stopButton)
+				m_stopButton->setEnabled(true);
+			if (m_serviceStatusLabel)
+				m_serviceStatusLabel->setText(QStringLiteral("状態：配信開始に合わせて自動取得中"));
+		}
+		if (!m_programScheduler.isRunning())
+			startProgram();
 	}
 	if (!m_streamingLabel)
 		return;
