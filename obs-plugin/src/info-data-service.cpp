@@ -173,7 +173,7 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 	    && rankingUrl.password().isEmpty() && rankingUrl.query().isEmpty()
 	    && rankingUrl.fragment().isEmpty()) {
 		rankingUrl.setPath(QString());
-		m_rankingApiBaseUrl = rankingUrl.toString(QUrl::RemoveTrailingSlash);
+		m_rankingApiBaseUrl = rankingUrl.toString(QUrl::FullyEncoded);
 	}
 
 	if (m_running) {
