@@ -385,7 +385,10 @@ class InfoBroadcastService {
 
   rebuildTicker() {
     const items = [];
-    for (const alert of this.state.alerts.items.slice(0, 3)) items.push({ label: '速報', text: alert.title, source: alert.source });
+    for (const alert of this.state.alerts.items.slice(0, 3)) {
+      const published = new Date(alert.updatedAt).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+      items.push({ label: '発表', text: alert.title + '（' + published + '発表）', source: alert.source });
+    }
     for (const story of this.state.news.items.slice(0, 4)) items.push({ label: 'NEWS', text: story.title, source: story.source });
     const weather = this.state.weather.data;
     if (weather) items.push({ label: '天気', text: weather.areaName + ' ' + weather.weather, source: '気象庁' });
