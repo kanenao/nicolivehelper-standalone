@@ -7,6 +7,8 @@
 
 #include <functional>
 
+class QUrl;
+
 class InfoDataService final : public QObject {
 	Q_OBJECT
 
