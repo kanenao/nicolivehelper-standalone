@@ -7,11 +7,13 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QTimeZone>
 #include <QSet>
 #include <QUrl>
 #include <QXmlStreamReader>
 
 #include <memory>
+#include <utility>
 
 namespace {
 constexpr qsizetype kMaxWeatherBytes = 1024 * 1024;
@@ -31,7 +33,7 @@ QString formatJst(const QString &value)
 {
 	const QDateTime dateTime = QDateTime::fromString(value, Qt::ISODate);
 	return dateTime.isValid()
-		? dateTime.toLocalTime().toString(QStringLiteral("MM/dd HH:mm"))
+		? dateTime.toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("MM/dd HH:mm"))
 		: QString();
 }
 
