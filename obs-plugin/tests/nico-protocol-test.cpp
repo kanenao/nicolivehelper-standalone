@@ -39,9 +39,9 @@ int main()
 	const QByteArray a = QByteArray::fromHex("0801");
 	const QByteArray b = QByteArray::fromHex("1002");
 	QByteArray framed;
-	appendVarint(framed, a.size()); framed.append(a);
-	appendVarint(framed, b.size()); framed.append(b);
-	QByteArray buffer = framed.left(2);
+	appendVarint(framed, static_cast<quint64>(a.size())); framed.append(a);
+	appendVarint(framed, static_cast<quint64>(b.size())); framed.append(b);
+	QByteArray buffer = framed.left(3);
 	auto frames = NicoProtocol::takeLengthDelimitedFrames(buffer);
 	ok &= require(frames.size() == 1 && frames.first() == a, "complete frame extraction");
 	ok &= require(buffer.isEmpty(), "buffer consumed");
@@ -60,10 +60,10 @@ int main()
 		      "next stream timestamp extraction");
 
 	QByteArray chat;
-	chat.append(bytesField(1, QByteArray::fromStdString("こんにちは")));
-	chat.append(bytesField(2, QByteArray::fromStdString("配信者")));
+	chat.append(bytesField(1, QStringLiteral("こんにちは").toUtf8()));
+	chat.append(bytesField(2, QStringLiteral("配信者").toUtf8()));
 	chat.append(varintField(5, 123456));
-	QByteArray meta = bytesField(1, QByteArray::fromStdString("comment-001"));
+	QByteArray meta = bytesField(1, QStringLiteral("comment-001").toUtf8());
 	QByteArray chunked;
 	chunked.append(bytesField(1, meta));
 	chunked.append(bytesField(2, bytesField(1, chat)));
