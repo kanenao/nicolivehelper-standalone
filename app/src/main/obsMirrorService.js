@@ -425,6 +425,29 @@ class ObsMirrorService {
     return { success: true, sourceName, overlayUrl: baseUrl + '/overlay', width, height };
   }
 
+  async addInfoOverlay(options = {}) {
+    const sceneName = String(options.sceneName || '').trim();
+    const sourceName = String(options.sourceName || '24時間情報番組').trim();
+    const url = String(options.url || '').trim();
+    if (!/^http:\/\/127\.0\.0\.1:\d{1,5}\/info-overlay$/.test(url)) {
+      throw new Error('情報番組オーバーレイのローカルURLが正しくありません。');
+    }
+    let width = 1920;
+    let height = 1080;
+    try {
+      const video = await this.client.call('GetVideoSettings');
+      width = Number(video.baseWidth) || width;
+      height = Number(video.baseHeight) || height;
+    } catch (e) {}
+    await this.ensureInput(sceneName, sourceName, 'browser_source', {
+      url,
+      width,
+      height,
+      css: 'body { margin: 0; overflow: hidden; }'
+    });
+    return { success: true, sourceName, overlayUrl: url, width, height };
+  }
+
   async addPlayerCapture(options = {}) {
     const sceneName = String(options.sceneName || '').trim();
     const sourceName = String(options.sourceName || 'ニコ生ミラー映像').trim();
