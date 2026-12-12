@@ -4,6 +4,7 @@
 
 #include <QAbstractSocket>
 #include <QJsonDocument>
+#include <QJsonParseError>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -114,8 +115,18 @@ NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 		[this](const QString &message) { handleWatchMessage(message); });
 	connect(m_watchSocket, &QWebSocket::disconnected, this, [this]() {
 		m_keepSeatTimer->stop();
-		if (!m_manualStop && !m_ended)
+		if (m_ignoreNextDisconnect) {
+			m_ignoreNextDisconnect = false;
+			return;
+		}
+		if (!m_manualStop && !m_ended) {
+			m_reconnectTimer->stop();
+			m_messageReconnectTimer->stop();
+			abortHttpStreams();
+			m_messageServerUri.clear();
+			m_messageBuffer.clear();
 			scheduleReconnect();
+		}
 	});
 }
 
@@ -157,8 +168,10 @@ void NicoLiveClient::disconnectFromLive()
 	m_reconnectTimer->stop();
 	m_messageReconnectTimer->stop();
 	abortHttpStreams();
-	if (m_watchSocket && m_watchSocket->state() != QAbstractSocket::UnconnectedState)
-		m_watchSocket->close();
+	if (m_watchSocket && m_watchSocket->state() != QAbstractSocket::UnconnectedState) {
+		m_ignoreNextDisconnect = true;
+		m_watchSocket->abort();
+	}
 	m_messageServerUri.clear();
 	m_messageBuffer.clear();
 	m_nextStreamAt = QStringLiteral("now");

@@ -63,6 +63,7 @@ private:
 	int m_keepSeatSeconds = 30;
 	int m_reconnectAttempts = 0;
 	bool m_messageAtAdvanced = false;
+	bool m_ignoreNextDisconnect = false;
 	bool m_manualStop = true;
 	bool m_ended = false;
 };
