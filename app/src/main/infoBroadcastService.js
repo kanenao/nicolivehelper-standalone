@@ -107,9 +107,11 @@ function parseAtomFeed(xml, feedKey = 'warning', now = Date.now()) {
 function parseJmaForecast(payload, areaCode, now = Date.now()) {
   const report = Array.isArray(payload) ? payload[0] : null;
   if (!report || !Array.isArray(report.timeSeries)) throw new Error('気象庁の予報データ形式を確認できません。');
-  const findArea = (series) => (series && Array.isArray(series.areas)
-    ? series.areas.find((item) => String(item.area && item.area.code) === String(areaCode)) || series.areas[0]
-    : null);
+  const findArea = (series) => {
+    if (!series || !Array.isArray(series.areas)) return null;
+    return series.areas.find(item => String(item.area && item.area.code) === String(areaCode)) ||
+      (series.areas.length === 1 ? series.areas[0] : null);
+  };
   const weatherSeries = report.timeSeries.find((series) => series.areas && series.areas.some(item => item.weathers || item.weatherCodes)) || report.timeSeries[0];
   const weatherArea = findArea(weatherSeries);
   if (!weatherArea) throw new Error('指定地域の予報データがありません。');
