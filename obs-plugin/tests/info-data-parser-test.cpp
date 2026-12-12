@@ -1,6 +1,5 @@
 #include "info-data-service.hpp"
 
-#include <QCoreApplication>
 #include <QDebug>
 
 namespace {
@@ -12,9 +11,9 @@ bool require(bool condition, const char *message)
 }
 } // namespace
 
-int main(int argc, char **argv)
+int main()
 {
-	QCoreApplication app(argc, argv);
+	qInfo() << "Parser test started";
 	bool ok = true;
 
 	const QByteArray forecast = R"json(
@@ -43,6 +42,7 @@ int main(int argc, char **argv)
   }
 ]
 )json";
+	qInfo() << "Checking JMA forecast parser";
 	const QString weather =
 		InfoDataService::parseForecastPayload(forecast, QStringLiteral("270000"));
 	ok &= require(weather.contains(QStringLiteral("大阪府")), "forecast area should match configured code");
@@ -58,6 +58,7 @@ int main(int argc, char **argv)
   <item><title>経済ニュースの見出し</title><pubDate>Sat, 12 Dec 2026 09:00:00 +0900</pubDate></item>
 </channel></rss>
 )xml";
+	qInfo() << "Checking RSS parser";
 	const QStringList headlines = InfoDataService::parseRssPayload(rss, 5);
 	ok &= require(headlines.size() == 2, "RSS should return both valid headlines");
 	ok &= require(headlines.first().contains(QStringLiteral("国内ニュースの見出し")),
@@ -73,6 +74,7 @@ int main(int argc, char **argv)
   <entry><id>other-1</id><title>定時の気象情報</title><updated>2026-12-12T09:57:00+09:00</updated></entry>
 </feed>
 )xml";
+	qInfo() << "Checking JMA Atom parser";
 	const QStringList alerts = InfoDataService::parseJmaAtomPayload(atom, 10);
 	ok &= require(alerts.size() == 2, "JMA parser should filter to relevant disaster bulletins");
 	ok &= require(alerts.first().contains(QStringLiteral("震度速報")), "earthquake bulletin should be retained");
