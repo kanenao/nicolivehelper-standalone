@@ -1,16 +1,15 @@
 name: OBS Nico Mirror CI
 
 on:
-  push:
-    branches:
-      - feature/obs-nico-mirror
-    paths:
-      - 'app/**'
-      - '.github/workflows/obs-mirror-ci.yml'
   pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - 'app/**'
       - '.github/workflows/obs-mirror-ci.yml'
+
+concurrency:
+  group: obs-mirror-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows-build:
