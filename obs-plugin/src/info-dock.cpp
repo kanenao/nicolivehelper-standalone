@@ -86,11 +86,17 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_newsFeedEdit = new QLineEdit(
 		QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml"), settingsBox);
 	m_newsFeedEdit->setPlaceholderText(QStringLiteral("https://..."));
+	auto *rankingCaption = new QLabel(QStringLiteral("KANACHIN LIVE AI RANKING API（HTTPS）"), settingsBox);
+	m_rankingApiEdit = new QLineEdit(
+		QStringLiteral("https://kanachin-app-collection.kanenao0224.workers.dev"), settingsBox);
+	m_rankingApiEdit->setPlaceholderText(QStringLiteral("https://ランキングサーバー"));
 	auto *applyButton = new QPushButton(QStringLiteral("設定を保存"), settingsBox);
 	settingsLayout->addWidget(areaCaption);
 	settingsLayout->addWidget(m_areaCodeEdit);
 	settingsLayout->addWidget(feedCaption);
 	settingsLayout->addWidget(m_newsFeedEdit);
+	settingsLayout->addWidget(rankingCaption);
+	settingsLayout->addWidget(m_rankingApiEdit);
 	settingsLayout->addWidget(applyButton);
 	root->addWidget(settingsBox);
 
@@ -124,6 +130,24 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	newsLayout->addWidget(m_newsLabel);
 	root->addWidget(newsBox);
 
+	QVBoxLayout *nicoRankingLayout = nullptr;
+	auto *nicoRankingBox = makeSection(QStringLiteral("ニコニコ生放送｜LIVEランキング"), this, &nicoRankingLayout);
+	m_nicoRankingLabel = makeSectionLabel(QStringLiteral("ランキング取得待ち"), nicoRankingBox);
+	nicoRankingLayout->addWidget(m_nicoRankingLabel);
+	root->addWidget(nicoRankingBox);
+
+	QVBoxLayout *kickRankingLayout = nullptr;
+	auto *kickRankingBox = makeSection(QStringLiteral("Kick｜LIVEランキング"), this, &kickRankingLayout);
+	m_kickRankingLabel = makeSectionLabel(QStringLiteral("ランキング取得待ち"), kickRankingBox);
+	kickRankingLayout->addWidget(m_kickRankingLabel);
+	root->addWidget(kickRankingBox);
+
+	QVBoxLayout *aiReviewLayout = nullptr;
+	auto *aiReviewBox = makeSection(QStringLiteral("AI番組レビュー｜人間確認済み"), this, &aiReviewLayout);
+	m_reviewedAiLabel = makeSectionLabel(QStringLiteral("現在、有効な確認済みAIレビューはありません"), aiReviewBox);
+	aiReviewLayout->addWidget(m_reviewedAiLabel);
+	root->addWidget(aiReviewBox);
+
 	auto *notice = new QLabel(
 		QStringLiteral("この段階では情報データの取得・表示を実装しています。"
 			       "OBSの番組ソースへの自動出力、24時間ローテーション、"
@@ -142,9 +166,13 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_newsFeedEdit->setText(settings.value(
 		QStringLiteral("news/rssUrl"),
 		QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml")).toString());
+	m_rankingApiEdit->setText(settings.value(
+		QStringLiteral("ranking/apiBaseUrl"),
+		QStringLiteral("https://kanachin-app-collection.kanenao0224.workers.dev")).toString());
 
 	m_dataService = new InfoDataService(this);
-	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text());
+	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text(),
+				 m_rankingApiEdit->text());
 
 	connect(applyButton, &QPushButton::clicked, this, [this]() {
 		applySettings();
@@ -180,6 +208,25 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 			m_serviceStatusLabel->setText(QStringLiteral("状態：%1").arg(text));
 		});
 
+	connect(m_dataService, &InfoDataService::nicoRankingChanged, this,
+		[this](const QStringList &items) {
+			m_nicoRankingLabel->setText(items.isEmpty()
+				? QStringLiteral("ランキングデータはありません")
+				: items.join(QStringLiteral("\\n")));
+		});
+	connect(m_dataService, &InfoDataService::kickRankingChanged, this,
+		[this](const QStringList &items) {
+			m_kickRankingLabel->setText(items.isEmpty()
+				? QStringLiteral("ランキングデータはありません")
+				: items.join(QStringLiteral("\\n")));
+		});
+	connect(m_dataService, &InfoDataService::reviewedAiChanged, this,
+		[this](const QStringList &items) {
+			m_reviewedAiLabel->setText(items.isEmpty()
+				? QStringLiteral("現在、有効な人間確認済みAIレビューはありません")
+				: items.join(QStringLiteral("\\n")));
+		});
+
 	auto *clockTimer = new QTimer(this);
 	connect(clockTimer, &QTimer::timeout, this, [this]() {
 		m_clockLabel->setText(
@@ -187,21 +234,25 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	});
 	clockTimer->start(1000);
 	m_clockLabel->setText(
-		QDateTime::currentDateTime().toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
+		QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60)
+			.toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
 }
 
 void KanachinInfoDock::applySettings()
 {
 	const QString areaCode = m_areaCodeEdit->text().trimmed();
 	const QString feedUrl = m_newsFeedEdit->text().trimmed();
-	m_dataService->configure(areaCode, feedUrl);
+	const QString rankingApiUrl = m_rankingApiEdit->text().trimmed();
+	m_dataService->configure(areaCode, feedUrl, rankingApiUrl);
 
 	m_areaCodeEdit->setText(m_dataService->areaCode());
 	m_newsFeedEdit->setText(m_dataService->newsFeedUrl());
+	m_rankingApiEdit->setText(m_dataService->rankingApiBaseUrl());
 
 	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 	settings.setValue(QStringLiteral("weather/areaCode"), m_dataService->areaCode());
 	settings.setValue(QStringLiteral("news/rssUrl"), m_dataService->newsFeedUrl());
+	settings.setValue(QStringLiteral("ranking/apiBaseUrl"), m_dataService->rankingApiBaseUrl());
 	settings.sync();
 
 	m_serviceStatusLabel->setText(QStringLiteral("状態：設定を保存しました"));
