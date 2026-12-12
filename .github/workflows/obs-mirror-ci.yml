@@ -41,6 +41,7 @@ jobs:
           node --check src/main/obs-overlay.js
           node --check src/main/main.js
           node --check src/main/comment.js
+          node --test src/main/obsMirrorService.test.js
 
       - name: Build Windows installer
         working-directory: app
