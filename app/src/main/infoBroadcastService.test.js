@@ -79,6 +79,7 @@ test('ranking API frames are normalized into separate Nico and Kick streamer lis
           overallScore: 80,
           nicoConcurrentEstimate: { value: 120, at: now - 1000 },
           activeEstimate: 42,
+          activeEstimateAt: now - 1000,
           gift: 300,
           advertising: 20
         }]
@@ -92,7 +93,9 @@ test('ranking API frames are normalized into separate Nico and Kick streamer lis
           title: 'Live test',
           overallScore: 70,
           viewers: 240,
-          activeUsers: 55
+          activeUsers: 55,
+          activePartial: false,
+          activeWindowSeconds: 600
         }]
       }
     }
