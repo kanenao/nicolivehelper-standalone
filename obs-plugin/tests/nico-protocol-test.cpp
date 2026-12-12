@@ -46,7 +46,7 @@ int main()
 	ok &= require(frames.size() == 1 && frames.first() == a, "complete frame extraction");
 	ok &= require(buffer.isEmpty(), "buffer consumed");
 	QByteArray partial;
-	appendVarint(partial, b.size()); partial.append(b.left(1));
+	appendVarint(partial, static_cast<quint64>(b.size())); partial.append(b.left(1));
 	frames = NicoProtocol::takeLengthDelimitedFrames(partial);
 	ok &= require(frames.isEmpty() && !partial.isEmpty(), "partial frame retained");
 	partial.append(b.mid(1));
@@ -56,8 +56,13 @@ int main()
 	const QByteArray uri("https://mpn.live.nicovideo.jp/data/segment/v4/BBsample");
 	ok &= require(NicoProtocol::extractSegmentUri(bytesField(1, bytesField(3, uri))) == QString::fromUtf8(uri),
 		      "segment URI extraction");
-	ok &= require(NicoProtocol::extractNextStreamAt(bytesField(4, varintField(1, 1734000000000ULL))) == 1734000000000LL,
+	ok &= require(NicoProtocol::extractNextStreamAt(bytesField(4, varintField(1, 1723789941ULL))) == 1723789941LL,
 		      "next stream timestamp extraction");
+	QByteArray liveSample = QByteArray::fromBase64("CCIGCPXk+7UG");
+	const auto liveSampleFrames = NicoProtocol::takeLengthDelimitedFrames(liveSample);
+	ok &= require(liveSampleFrames.size() == 1
+		      && NicoProtocol::extractNextStreamAt(liveSampleFrames.first()) == 1723789941LL,
+		      "real Nico next-stream sample should decode as Unix seconds");
 
 	QByteArray chat;
 	chat.append(bytesField(1, QStringLiteral("こんにちは").toUtf8()));

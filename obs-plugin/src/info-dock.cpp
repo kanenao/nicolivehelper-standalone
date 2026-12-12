@@ -140,10 +140,16 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_nicoStatusLabel = makeSectionLabel(QStringLiteral("未接続"), nicoBox);
 	m_nicoCommentsLabel = makeSectionLabel(QStringLiteral("コメント受信待ち"), nicoBox);
 	m_nicoCommentsLabel->setMinimumHeight(72);
+	auto *nicoSecurityNotice = new QLabel(
+		QStringLiteral("視聴用HLS URLは配信中のみOBSソース設定に保持され、切断・番組終了時に消去します。配信中のシーンコレクション共有は避けてください。"),
+		nicoBox);
+	nicoSecurityNotice->setWordWrap(true);
+	nicoSecurityNotice->setStyleSheet(QStringLiteral("color: #8a5a12; font-size: 10px;"));
 	nicoLayout->addWidget(liveIdCaption);
 	nicoLayout->addWidget(m_nicoLiveIdEdit);
 	nicoLayout->addLayout(nicoControlRow);
 	nicoLayout->addWidget(m_nicoStatusLabel);
+	nicoLayout->addWidget(nicoSecurityNotice);
 	nicoLayout->addWidget(new QLabel(QStringLiteral("最新コメント"), nicoBox));
 	nicoLayout->addWidget(m_nicoCommentsLabel);
 	root->addWidget(nicoBox);
@@ -471,8 +477,14 @@ void KanachinInfoDock::attachNicoMediaSource(const QString &url)
 
 void KanachinInfoDock::stopNicoMediaSource()
 {
-	if (m_nicoMediaSource)
-		obs_source_media_stop(m_nicoMediaSource);
+	if (!m_nicoMediaSource)
+		return;
+	obs_source_media_stop(m_nicoMediaSource);
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "input", "");
+	obs_source_update(m_nicoMediaSource, settings);
+	obs_data_release(settings);
+	obs_source_media_stop(m_nicoMediaSource);
 }
 
 void KanachinInfoDock::applySettings()
