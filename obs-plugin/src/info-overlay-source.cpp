@@ -404,11 +404,14 @@ void tickerTick(void *opaque, float seconds)
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 27, QFont::DemiBold));
 	const QFontMetrics metrics(painter.font());
 	const int textWidth = metrics.horizontalAdvance(data->text);
-	if (data->offset + textWidth < 200)
+	if (data->offset + textWidth < 220)
 		data->offset = static_cast<double>(kTickerWidth);
+	painter.save();
+	painter.setClipRect(QRect(220, 0, 1400, kTickerHeight));
 	painter.setPen(QColor(QStringLiteral("#ffffff")));
 	painter.drawText(QRect(static_cast<int>(data->offset), 12, textWidth + 20, 88),
 			 Qt::AlignVCenter | Qt::AlignLeft, data->text);
+	painter.restore();
 
 	const QDateTime now = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60);
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 17, QFont::Bold));
