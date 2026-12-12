@@ -9,6 +9,9 @@
 #include <QFont>
 #include <QImage>
 #include <QLinearGradient>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QPen>
 #include <QPainter>
 #include <QRect>
 #include <QStringList>
@@ -20,6 +23,7 @@ constexpr uint32_t kOverlayWidth = 1920;
 constexpr uint32_t kOverlayHeight = 1080;
 
 struct InfoOverlaySource {
+	QMutex mutex;
 	QString title = QStringLiteral("KANACHIN LIVE INFO");
 	QImage image;
 	gs_texture_t *texture = nullptr;
@@ -212,30 +216,49 @@ void overlayTick(void *opaque, float)
 		return;
 
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
-	if (data->lastPaintMs && now - data->lastPaintMs < 1000)
-		return;
+	QString title;
+	{
+		QMutexLocker lock(&data->mutex);
+		if (data->lastPaintMs && now - data->lastPaintMs < 1000)
+			return;
+		data->lastPaintMs = now;
+		title = data->title;
+	}
 
-	data->image = renderOverlay(data->title, liveInfoState().snapshot());
-	data->lastPaintMs = now;
-	data->dirty = true;
+	QImage image = renderOverlay(title, liveInfoState().snapshot());
+	{
+		QMutexLocker lock(&data->mutex);
+		data->image = std::move(image);
+		data->dirty = true;
+	}
 }
 
 void overlayRender(void *opaque, gs_effect_t *effect)
 {
 	auto *data = static_cast<InfoOverlaySource *>(opaque);
-	if (!data || data->image.isNull() || !effect)
+	if (!data || !effect)
 		return;
 
-	if (data->dirty) {
-		const uint8_t *pixels = data->image.constBits();
+	QImage image;
+	{
+		QMutexLocker lock(&data->mutex);
+		if (data->image.isNull())
+			return;
+		if (data->dirty) {
+			image = data->image;
+			data->dirty = false;
+		}
+	}
+
+	if (!image.isNull()) {
+		const uint8_t *pixels = image.constBits();
 		if (!data->texture) {
 			data->texture = gs_texture_create(kOverlayWidth, kOverlayHeight, GS_BGRA,
 							  1, &pixels, GS_DYNAMIC);
 		} else {
 			gs_texture_set_image(data->texture, pixels,
-					     static_cast<uint32_t>(data->image.bytesPerLine()), false);
+					     static_cast<uint32_t>(image.bytesPerLine()), false);
 		}
-		data->dirty = false;
 	}
 	if (!data->texture)
 		return;
