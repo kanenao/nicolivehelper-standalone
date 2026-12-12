@@ -1,4 +1,5 @@
 #include "live-info-state.hpp"
+#include "broadcast-program.hpp"
 
 #include <obs-module.h>
 #include <obs.h>
@@ -28,6 +29,7 @@ constexpr uint32_t kOverlayHeight = 1080;
 struct InfoOverlaySource {
 	QMutex mutex;
 	QString title = QStringLiteral("KANACHIN LIVE INFO");
+	BroadcastProgram::Mode mode = BroadcastProgram::Overview;
 	QImage image;
 	gs_texture_t *texture = nullptr;
 	qint64 lastPaintMs = 0;
@@ -154,6 +156,87 @@ QImage renderOverlay(const QString &title, const LiveInfoSnapshot &state)
 	return image;
 }
 
+
+QString programLabel(BroadcastProgram::Mode mode)
+{
+    switch (mode) {
+    case BroadcastProgram::Weather: return QStringLiteral("WEATHER｜天気");
+    case BroadcastProgram::News: return QStringLiteral("NEWS｜ニュース");
+    case BroadcastProgram::Ranking: return QStringLiteral("LIVE RANKING｜配信情報");
+    case BroadcastProgram::Bulletins: return QStringLiteral("防災｜気象庁発表");
+    default: return QStringLiteral("総合情報");
+    }
+}
+
+void broadcastText(QPainter &p, const QRect &rect, const QString &text, int pixels, const QColor &color, bool bold = false)
+{
+    QFont font(QStringLiteral("Meiryo"));
+    font.setBold(bold);
+    font.setPixelSize(pixels);
+    const int flags = Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap;
+    while (font.pixelSize() > 19 && QFontMetrics(font).boundingRect(rect, flags, text).height() > rect.height())
+        font.setPixelSize(font.pixelSize() - 2);
+    p.save();
+    p.setClipRect(rect);
+    p.setFont(font);
+    p.setPen(color);
+    p.drawText(rect, flags, text);
+    p.restore();
+}
+
+QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, BroadcastProgram::Mode selected, qint64 nowMs)
+{
+    using namespace BroadcastProgram;
+    const QDateTime now = QDateTime::fromMSecsSinceEpoch(nowMs, Qt::UTC).toOffsetFromUtc(9 * 60 * 60);
+    const qint64 seconds = nowMs / 1000;
+    const Slot slot = slotAt(seconds);
+    const Mode mode = selected == Auto ? slot.mode : selected;
+    const QColor navy(QStringLiteral("#102b49")), blue(QStringLiteral("#146aa3")), pale(QStringLiteral("#eaf1f7"));
+    const QColor ink(QStringLiteral("#162d45")), white(Qt::white);
+    QImage image(kOverlayWidth, kOverlayHeight, QImage::Format_ARGB32);
+    image.fill(pale);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::TextAntialiasing);
+    p.fillRect(QRect(0, 0, 1920, 112), navy);
+    broadcastText(p, QRect(38, 12, 1120, 86), title, 44, white, true);
+    broadcastText(p, QRect(1180, 15, 470, 80), now.toString(QStringLiteral("MM/dd  HH:mm:ss JST")), 37, white, true);
+    p.fillRect(QRect(1664, 28, 218, 56), state.streaming ? QColor("#b92d39") : QColor("#466079"));
+    broadcastText(p, QRect(1690, 28, 182, 56), state.streaming ? QStringLiteral("● LIVE") : QStringLiteral("待機中"), 32, white, true);
+    p.fillRect(QRect(32, 132, 1270, 82), blue);
+    broadcastText(p, QRect(60, 137, 1200, 70), programLabel(mode), 43, white, true);
+    p.fillRect(QRect(32, 214, 1270, 644), white);
+    if (mode == Weather) {
+        const QStringList fields = state.weather.split(QStringLiteral("｜"), Qt::SkipEmptyParts);
+        broadcastText(p, QRect(78, 240, 1178, 110), fields.isEmpty() ? QStringLiteral("予報データ取得待ち") : fields.first(), 52, blue, true);
+        broadcastText(p, QRect(78, 360, 1178, 220), fields.size() > 1 ? fields.at(1) : QStringLiteral("気象庁の地域別予報を表示します"), 72, ink, true);
+        broadcastText(p, QRect(78, 600, 1178, 200), fields.mid(2).join(QStringLiteral("\n")), 36, ink);
+    } else if (mode == News) {
+        const int index = headlineIndex(seconds, static_cast<int>(state.news.size()));
+        broadcastText(p, QRect(78, 255, 1178, 90), index >= 0 ? QStringLiteral("HEADLINE %1 / %2").arg(index + 1).arg(state.news.size()) : QStringLiteral("NEWS HEADLINE"), 38, blue, true);
+        broadcastText(p, QRect(78, 360, 1178, 395), index >= 0 ? state.news.at(index) : QStringLiteral("ニュース取得待ち"), 65, ink, true);
+        broadcastText(p, QRect(78, 772, 1178, 55), QStringLiteral("設定済みニュースRSSの見出し・掲載時刻"), 25, blue);
+    } else if (mode == Ranking) {
+        drawCard(p, QRect(56, 235, 1222, 292), QStringLiteral("ニコニコ生放送"), blue, displayRows(state.nicoRanking, 4), 4);
+        drawCard(p, QRect(56, 543, 1222, 292), QStringLiteral("Kick"), QColor("#16834a"), displayRows(state.kickRanking, 4), 4);
+    } else {
+        drawCard(p, QRect(56, 235, 1222, 594), QStringLiteral("気象庁 公開フィード掲載情報"), blue,
+                 state.alerts.isEmpty() ? QStringList{QStringLiteral("表示できる掲載情報はありません。最新の警報等は気象庁で確認してください。")} : state.alerts, 5);
+    }
+
+    drawCard(p, QRect(1324, 132, 564, 326), QStringLiteral("気象庁｜掲載情報"), blue,
+             state.alerts.isEmpty() ? QStringList{QStringLiteral("情報なし／取得待ち")} : state.alerts, 3);
+    drawCard(p, QRect(1324, 478, 564, 380), QStringLiteral("ニュース見出し"), blue,
+             state.news.isEmpty() ? QStringList{QStringLiteral("取得待ち")} : state.news, 4);
+    p.fillRect(QRect(32, 878, 1856, 74), navy);
+    const QString next = selected == Auto ? QStringLiteral("次の番組：%1　あと %2 秒").arg(programLabel(slot.next)).arg(slot.remaining) : QStringLiteral("固定番組モード");
+    broadcastText(p, QRect(56, 878, 1808, 74), next, 34, white, true);
+    broadcastText(p, QRect(36, 966, 1848, 44), QStringLiteral("取得状況：%1").arg(state.serviceStatus.isEmpty() ? QStringLiteral("未取得") : state.serviceStatus), 24, ink);
+    broadcastText(p, QRect(36, 1010, 1848, 46), QStringLiteral("気象庁公開フィード・設定済みRSS・独自ランキング｜掲載情報は緊急地震速報の代替ではありません。"), 23, ink);
+    p.end();
+    return image;
+}
+
 const char *overlayName(void *)
 {
 	return "KANACHIN LIVE INFO｜24時間情報番組";
@@ -165,6 +248,7 @@ void *overlayCreate(obs_data_t *settings, obs_source_t *)
 	const char *title = obs_data_get_string(settings, "title");
 	if (title && *title)
 		data->title = QString::fromUtf8(title);
+	data->mode = BroadcastProgram::sanitize(static_cast<int>(obs_data_get_int(settings, "program_mode")));
 	return data;
 }
 
@@ -191,18 +275,28 @@ void overlayUpdate(void *opaque, obs_data_t *settings)
 	QMutexLocker lock(&data->mutex);
 	data->title = title && *title ? QString::fromUtf8(title)
 				      : QStringLiteral("KANACHIN LIVE INFO");
+	data->mode = BroadcastProgram::sanitize(static_cast<int>(obs_data_get_int(settings, "program_mode")));
+	data->lastPaintMs = 0;
 	data->dirty = true;
 }
 
 void overlayDefaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "title", "KANACHIN LIVE INFO");
+	obs_data_set_default_int(settings, "program_mode", BroadcastProgram::Overview);
 }
 
 obs_properties_t *overlayProperties(void *)
 {
 	obs_properties_t *properties = obs_properties_create();
 	obs_properties_add_text(properties, "title", "番組タイトル", OBS_TEXT_DEFAULT);
+	auto *mode = obs_properties_add_list(properties, "program_mode", "番組表示モード", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(mode, "総合情報（従来表示）", BroadcastProgram::Overview);
+	obs_property_list_add_int(mode, "自動情報放送（天気・ニュース・ランキング）", BroadcastProgram::Auto);
+	obs_property_list_add_int(mode, "天気番組", BroadcastProgram::Weather);
+	obs_property_list_add_int(mode, "ニュース番組", BroadcastProgram::News);
+	obs_property_list_add_int(mode, "配信ランキング番組", BroadcastProgram::Ranking);
+	obs_property_list_add_int(mode, "防災・気象庁発表", BroadcastProgram::Bulletins);
 	return properties;
 }
 
@@ -224,15 +318,18 @@ void overlayTick(void *opaque, float)
 
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	QString title;
+	BroadcastProgram::Mode mode;
 	{
 		QMutexLocker lock(&data->mutex);
 		if (data->lastPaintMs && now - data->lastPaintMs < 1000)
 			return;
 		data->lastPaintMs = now;
 		title = data->title;
+		mode = data->mode;
 	}
 
-	QImage image = renderOverlay(title, liveInfoState().snapshot());
+	const auto state = liveInfoState().snapshot();
+	QImage image = mode == BroadcastProgram::Overview ? renderOverlay(title, state) : renderBroadcast(title, state, mode, now);
 	{
 		QMutexLocker lock(&data->mutex);
 		data->image = std::move(image);
@@ -292,10 +389,11 @@ struct InfoTickerSource {
 	gs_texture_t *texture = nullptr;
 	double offset = static_cast<double>(kTickerWidth);
 	float speed = 120.0f;
+	bool includeComments = false;
 	bool dirty = true;
 };
 
-QString tickerMessage(const LiveInfoSnapshot &state)
+QString tickerMessage(const LiveInfoSnapshot &state, bool includeComments)
 {
 	QStringList items;
 	for (const QString &item : state.alerts) {
@@ -306,12 +404,12 @@ QString tickerMessage(const LiveInfoSnapshot &state)
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【ニュース】%1").arg(item));
 	}
-	for (const QString &item : state.comments.mid(0, 3)) {
+	for (const QString &item : (includeComments ? state.comments.mid(0, 3) : QStringList{})) {
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【ニコ生コメント】%1").arg(item));
 	}
 	if (items.isEmpty())
-		return QStringLiteral("現在、表示対象の速報はありません｜KANACHIN LIVE INFO");
+		return QStringLiteral("ニュース・気象情報の取得待ち／表示対象なし｜KANACHIN LIVE INFO");
 	return items.join(QStringLiteral("　　　◆　　　"));
 }
 
@@ -329,6 +427,7 @@ void *tickerCreate(obs_data_t *settings, obs_source_t *)
 	const double speed = obs_data_get_double(settings, "speed");
 	if (std::isfinite(speed))
 		data->speed = static_cast<float>(std::clamp(speed, 40.0, 300.0));
+	data->includeComments = obs_data_get_bool(settings, "include_comments");
 	return data;
 }
 
@@ -357,7 +456,8 @@ void tickerUpdate(void *opaque, obs_data_t *settings)
 				      : QStringLiteral("KANACHIN LIVE INFO");
 	if (std::isfinite(speed))
 		data->speed = static_cast<float>(std::clamp(speed, 40.0, 300.0));
-	data->offset = static_cast<double>(kTickerWidth);
+	data->includeComments = obs_data_get_bool(settings, "include_comments");
+	data->offset = 1620.0;
 	data->dirty = true;
 }
 
@@ -365,6 +465,7 @@ void tickerDefaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "title", "KANACHIN LIVE INFO");
 	obs_data_set_default_double(settings, "speed", 120.0);
+	obs_data_set_default_bool(settings, "include_comments", false);
 }
 
 obs_properties_t *tickerProperties(void *)
@@ -372,6 +473,7 @@ obs_properties_t *tickerProperties(void *)
 	obs_properties_t *properties = obs_properties_create();
 	obs_properties_add_text(properties, "title", "番組タイトル", OBS_TEXT_DEFAULT);
 	obs_properties_add_float_slider(properties, "speed", "テロップ速度（px/秒）", 40.0, 300.0, 10.0);
+	obs_properties_add_bool(properties, "include_comments", "ニコ生コメントも流す（任意）");
 	return properties;
 }
 
@@ -384,11 +486,12 @@ void tickerTick(void *opaque, float seconds)
 	if (!data)
 		return;
 
-	const QString nextText = tickerMessage(liveInfoState().snapshot());
+	const auto state = liveInfoState().snapshot();
 	QMutexLocker lock(&data->mutex);
+	const QString nextText = tickerMessage(state, data->includeComments);
 	if (nextText != data->text) {
 		data->text = nextText;
-		data->offset = static_cast<double>(kTickerWidth);
+		data->offset = 1620.0;
 	}
 	data->offset -= static_cast<double>(data->speed) * std::clamp(static_cast<double>(seconds), 0.0, 0.1);
 
@@ -404,17 +507,17 @@ void tickerTick(void *opaque, float seconds)
 	painter.setBrush(background);
 	painter.drawRoundedRect(QRect(0, 0, kTickerWidth, kTickerHeight), 12, 12);
 
-	painter.setBrush(QColor(QStringLiteral("#d83c36")));
+	painter.setBrush(QColor(QStringLiteral("#176a9d")));
 	painter.drawRoundedRect(QRect(18, 18, 190, 76), 9, 9);
 	painter.setPen(Qt::white);
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 25, QFont::Bold));
-	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, QStringLiteral("LIVE速報"));
+	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, QStringLiteral("情報更新"));
 
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 27, QFont::DemiBold));
 	const QFontMetrics metrics(painter.font());
 	const int textWidth = metrics.horizontalAdvance(data->text);
 	if (data->offset + textWidth < 220)
-		data->offset = static_cast<double>(kTickerWidth);
+		data->offset = 1620.0;
 	painter.save();
 	painter.setClipRect(QRect(220, 0, 1400, kTickerHeight));
 	painter.setPen(QColor(QStringLiteral("#ffffff")));
