@@ -2,6 +2,7 @@
 
 #include "info-data-service.hpp"
 #include "live-info-state.hpp"
+#include "broadcast-program.hpp"
 #include "nico-live-client.hpp"
 #include "comment-speech-service.hpp"
 #include "video-request-queue.hpp"
@@ -26,6 +27,7 @@
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QSettings>
+#include <QScrollArea>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -51,6 +53,7 @@ bool collectObsScenes(void *opaque, obs_source_t *source)
 QLabel *makeSectionLabel(const QString &text, QWidget *parent)
 {
 	auto *label = new QLabel(text, parent);
+	label->setTextFormat(Qt::PlainText);
 	label->setWordWrap(true);
 	label->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	return label;
@@ -72,7 +75,14 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	setMinimumWidth(360);
 	setWindowTitle(QStringLiteral("KANACHIN LIVE INFO"));
 
-	auto *root = new QVBoxLayout(this);
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	auto *scroll = new QScrollArea(this);
+	scroll->setWidgetResizable(true);
+	auto *content = new QWidget(scroll);
+	scroll->setWidget(content);
+	outer->addWidget(scroll);
+	auto *root = new QVBoxLayout(content);
 	root->setContentsMargins(12, 12, 12, 12);
 	root->setSpacing(9);
 
@@ -108,6 +118,12 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		"font-size: 18px; font-weight: 700; border: none;");
 	statusLayout->addWidget(m_clockLabel);
 	root->addWidget(statusFrame);
+	auto *stationBox = new QGroupBox(QStringLiteral("無人放送局｜編成モニター（予定）"), this);
+	auto *stationLayout = new QVBoxLayout(stationBox);
+	m_stationScheduleLabel = makeSectionLabel(QStringLiteral("編成を計算中"), stationBox);
+	stationLayout->addWidget(m_stationScheduleLabel);
+	stationLayout->addWidget(makeSectionLabel(QStringLiteral("OBSの24時間情報番組ソースで「24時間無人放送局」を選ぶと、この編成で表示します。配信開始はOBS側で操作してください。"), stationBox));
+	root->addWidget(stationBox);
 
 	auto *settingsBox = new QGroupBox(QStringLiteral("情報取得設定"), this);
 	auto *settingsLayout = new QVBoxLayout(settingsBox);
@@ -556,14 +572,27 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		});
 
 	auto *clockTimer = new QTimer(this);
-	connect(clockTimer, &QTimer::timeout, this, [this]() {
+	auto updateStationClock = [this]() {
 		m_clockLabel->setText(
 			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
-	});
+		const auto now = QDateTime::currentDateTimeUtc();
+		const auto seconds = now.toSecsSinceEpoch();
+		const auto slot = BroadcastProgram::stationSlotAt(seconds);
+		const auto label = [](BroadcastProgram::Mode mode) {
+			switch (mode) {
+			case BroadcastProgram::News: return QStringLiteral("ニュース");
+			case BroadcastProgram::Weather: return QStringLiteral("天気予報");
+			case BroadcastProgram::Ranking: return QStringLiteral("配信ランキング");
+			default: return QStringLiteral("気象庁発表・防災情報");
+			}
+		};
+		m_stationScheduleLabel->setText(QStringLiteral("%1\nNOW %2\nNEXT %3｜%4 JST")
+			.arg(QString::fromLatin1(BroadcastProgram::daypartAt(seconds).name), label(slot.mode),
+			     label(slot.next), now.addSecs(slot.remaining).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("HH:mm:ss"))));
+	};
+	connect(clockTimer, &QTimer::timeout, this, updateStationClock);
 	clockTimer->start(1000);
-	m_clockLabel->setText(
-		QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60)
-			.toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
+	updateStationClock();
 }
 
 KanachinInfoDock::~KanachinInfoDock()
@@ -1006,8 +1035,7 @@ void KanachinInfoDock::startProgram()
 	m_programTimer->start();
 	m_programStartButton->setEnabled(false);
 	m_programStopButton->setEnabled(true);
-	m_lastAlertSignature.clear();
-	handleAlerts(liveInfoState().snapshot().alerts);
+	// Existing bulletin history must not trigger a new scene interruption on start.
 	updateProgramState();
 	saveProgramSettings();
 }
@@ -1063,15 +1091,21 @@ void KanachinInfoDock::updateProgramState()
 
 void KanachinInfoDock::handleAlerts(const QStringList &items)
 {
-	if (items.isEmpty()) {
-		m_lastAlertSignature.clear();
+	bool newItem = false;
+	for (const QString &item : items) {
+		if (!m_seenAlertItems.contains(item)) {
+			newItem = true;
+			m_seenAlertItems.append(item);
+		}
+	}
+	while (m_seenAlertItems.size() > 128)
+		m_seenAlertItems.removeFirst();
+	if (!m_alertBaselineEstablished) {
+		m_alertBaselineEstablished = true;
 		return;
 	}
-
-	const QString signature = items.join(QStringLiteral("\n"));
-	if (signature == m_lastAlertSignature)
+	if (!newItem)
 		return;
-	m_lastAlertSignature = signature;
 
 	if (!m_programScheduler.isRunning())
 		return;

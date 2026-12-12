@@ -1,5 +1,6 @@
 #include "broadcast-program.hpp"
 #include <iostream>
+#include <string_view>
 using namespace BroadcastProgram;
 int main()
 {
@@ -12,6 +13,26 @@ int main()
         sanitize(99) != Overview) {
         std::cerr << "Broadcast cycle test failed\n";
         return 1;
+    }
+    if (stationSlotAt(0).mode != News || stationSlotAt(359).remaining != 1 ||
+        stationSlotAt(360).mode != Weather || stationSlotAt(600).mode != Ranking ||
+        stationSlotAt(780).mode != Bulletins || stationSlotAt(899).next != News ||
+        stationSlotAt(900).mode != News || stationSlotAt(-1).remaining != 1 ||
+        sanitize(6) != Station ||
+        std::string_view(daypartAt(-32400).name) != "MIDNIGHT NEWS24" ||
+        std::string_view(daypartAt(-10800).name) != "MORNING LIVE" ||
+        std::string_view(daypartAt(43200).name) != "NIGHT LIVE") {
+        std::cerr << "Station clock test failed\n";
+        return 1;
+    }
+    for (std::int64_t second = 0; second < 7 * 86400; ++second) {
+        const Slot slot = stationSlotAt(second);
+        if (slot.remaining < 1 || slot.remaining > 360 ||
+            stationSlotAt(second + slot.remaining).mode != slot.next ||
+            stationSlotAt(second + 86400).mode != slot.mode) {
+            std::cerr << "Seven-day station clock test failed\n";
+            return 1;
+        }
     }
     return 0;
 }

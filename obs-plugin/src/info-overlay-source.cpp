@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QRect>
 #include <QStringList>
+#include <QTimeZone>
 
 #include <algorithm>
 #include <cmath>
@@ -187,10 +188,11 @@ void broadcastText(QPainter &p, const QRect &rect, const QString &text, int pixe
 QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, BroadcastProgram::Mode selected, qint64 nowMs)
 {
     using namespace BroadcastProgram;
-    const QDateTime now = QDateTime::fromMSecsSinceEpoch(nowMs, Qt::UTC).toOffsetFromUtc(9 * 60 * 60);
+    const QDateTime now = QDateTime::fromMSecsSinceEpoch(nowMs, QTimeZone::utc()).toOffsetFromUtc(9 * 60 * 60);
     const qint64 seconds = nowMs / 1000;
-    const Slot slot = slotAt(seconds);
-    const Mode mode = selected == Auto ? slot.mode : selected;
+    const bool automatic = selected == Auto || selected == Station;
+    const Slot slot = selected == Station ? stationSlotAt(seconds) : slotAt(seconds);
+    const Mode mode = automatic ? slot.mode : selected;
     const QColor navy(QStringLiteral("#102b49")), blue(QStringLiteral("#146aa3")), pale(QStringLiteral("#eaf1f7"));
     const QColor ink(QStringLiteral("#162d45")), white(Qt::white);
     QImage image(kOverlayWidth, kOverlayHeight, QImage::Format_ARGB32);
@@ -204,7 +206,10 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     p.fillRect(QRect(1664, 28, 218, 56), state.streaming ? QColor("#b92d39") : QColor("#466079"));
     broadcastText(p, QRect(1690, 28, 182, 56), state.streaming ? QStringLiteral("● LIVE") : QStringLiteral("待機中"), 32, white, true);
     p.fillRect(QRect(32, 132, 1270, 82), blue);
-    broadcastText(p, QRect(60, 137, 1200, 70), programLabel(mode), 43, white, true);
+    const QString sectionTitle = selected == Station
+        ? QStringLiteral("%1  /  %2").arg(QString::fromLatin1(daypartAt(seconds).name), programLabel(mode))
+        : programLabel(mode);
+    broadcastText(p, QRect(60, 137, 1200, 70), sectionTitle, 43, white, true);
     p.fillRect(QRect(32, 214, 1270, 644), white);
     if (mode == Weather) {
         const QStringList fields = state.weather.split(QStringLiteral("｜"), Qt::SkipEmptyParts);
@@ -229,7 +234,11 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     drawCard(p, QRect(1324, 478, 564, 380), QStringLiteral("ニュース見出し"), blue,
              state.news.isEmpty() ? QStringList{QStringLiteral("取得待ち")} : state.news, 4);
     p.fillRect(QRect(32, 878, 1856, 74), navy);
-    const QString next = selected == Auto ? QStringLiteral("次の番組：%1　あと %2 秒").arg(programLabel(slot.next)).arg(slot.remaining) : QStringLiteral("固定番組モード");
+    const QString next = automatic
+        ? QStringLiteral("NEXT %1　｜　切替 %2　｜　残り %3:%4")
+            .arg(programLabel(slot.next), now.addSecs(slot.remaining).toString(QStringLiteral("HH:mm:ss")))
+            .arg(slot.remaining / 60, 2, 10, QChar('0')).arg(slot.remaining % 60, 2, 10, QChar('0'))
+        : QStringLiteral("固定番組モード");
     broadcastText(p, QRect(56, 878, 1808, 74), next, 34, white, true);
     broadcastText(p, QRect(36, 966, 1848, 44), QStringLiteral("取得状況：%1").arg(state.serviceStatus.isEmpty() ? QStringLiteral("未取得") : state.serviceStatus), 24, ink);
     broadcastText(p, QRect(36, 1010, 1848, 46), QStringLiteral("気象庁公開フィード・設定済みRSS・独自ランキング｜掲載情報は緊急地震速報の代替ではありません。"), 23, ink);
@@ -297,6 +306,7 @@ obs_properties_t *overlayProperties(void *)
 	obs_property_list_add_int(mode, "ニュース番組", BroadcastProgram::News);
 	obs_property_list_add_int(mode, "配信ランキング番組", BroadcastProgram::Ranking);
 	obs_property_list_add_int(mode, "防災・気象庁発表", BroadcastProgram::Bulletins);
+	obs_property_list_add_int(mode, "24時間無人放送局（JST・15分編成）", BroadcastProgram::Station);
 	return properties;
 }
 
@@ -321,7 +331,7 @@ void overlayTick(void *opaque, float)
 	BroadcastProgram::Mode mode;
 	{
 		QMutexLocker lock(&data->mutex);
-		if (data->lastPaintMs && now - data->lastPaintMs < 1000)
+		if (data->lastPaintMs && now >= data->lastPaintMs && now - data->lastPaintMs < 1000)
 			return;
 		data->lastPaintMs = now;
 		title = data->title;

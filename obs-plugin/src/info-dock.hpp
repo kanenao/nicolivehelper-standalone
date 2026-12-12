@@ -78,6 +78,7 @@ private:
 	QLabel *m_nicoCommentsLabel = nullptr;
 	QStringList m_recentNicoComments;
 	QLabel *m_clockLabel = nullptr;
+	QLabel *m_stationScheduleLabel = nullptr;
 	QLabel *m_streamingLabel = nullptr;
 	QLabel *m_serviceStatusLabel = nullptr;
 	QLabel *m_weatherLabel = nullptr;
@@ -104,5 +105,6 @@ private:
 	QPushButton *m_programStopButton = nullptr;
 	QTimer *m_programTimer = nullptr;
 	QString m_lastAppliedScene;
-	QString m_lastAlertSignature;
+	QStringList m_seenAlertItems;
+	bool m_alertBaselineEstablished = false;
 };
