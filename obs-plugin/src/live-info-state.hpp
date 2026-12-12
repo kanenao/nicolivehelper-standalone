@@ -13,6 +13,18 @@ struct ReviewedAiItem {
 	QString scope;
 };
 
+struct ReviewedArticle {
+    QString platform;
+    QString sessionKey;
+    QString kind;
+    QString category;
+    QString headline;
+    QString body;
+    QString evidence;
+    qint64 approvedAt = 0;
+    qint64 expiresAt = 0;
+};
+
 struct OfficialGiftStanding {
     QString key;
     QString event;
@@ -50,6 +62,7 @@ struct LiveInfoSnapshot {
 	QStringList kickRanking;
 	QStringList reviewedAi;
 	QList<ReviewedAiItem> reviewedAiItems;
+	QList<ReviewedArticle> reviewedArticles;
 	qint64 reviewedAiExpiresAt = 0;
 	QList<OfficialGiftStanding> officialGifts;
 	qint64 officialGiftsExpiresAt = 0;
@@ -66,7 +79,7 @@ public:
 	void setNews(const QStringList &value);
 	void setNicoRanking(const QStringList &value);
 	void setKickRanking(const QStringList &value);
-	void setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items = {}, qint64 expiresAt = 0);
+	void setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items = {}, qint64 expiresAt = 0, const QList<ReviewedArticle> &articles = {});
 	void setOfficialGifts(const QList<OfficialGiftStanding> &items, qint64 expiresAt = 0);
 	void setComments(const QStringList &value);
 	void setServiceStatus(const QString &value);

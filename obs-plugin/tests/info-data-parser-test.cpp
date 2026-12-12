@@ -164,6 +164,34 @@ int main()
 	ok &= require(InfoDataService::parseReviewedAiPayload(
 			      QJsonDocument(unreviewedDocument).toJson(QJsonDocument::Compact)).isEmpty(),
 		      "unreviewed AI output must never be displayed");
+    QJsonObject pressRow = aiRow;
+    pressRow.insert("startedAt", static_cast<double>(now - 120000));
+    pressRow.insert("observedAt", static_cast<double>(now - 60000));
+    pressRow.insert("generatedAt", static_cast<double>(now - 2000));
+    pressRow.insert("approvedAt", static_cast<double>(now - 1500));
+    pressRow.insert("key", QStringLiteral("nico|lv1234567|") + QString::number(now - 120000));
+    QJsonObject interval{{"from", static_cast<double>(now - 100000)}, {"to", static_cast<double>(now - 60000)}};
+    QJsonObject press{{"coverage", QJsonArray{"comments","audio","video"}},
+        {"intervals", QJsonObject{{"comments",interval},{"audio",interval},{"video",interval}}},
+        {"news", QJsonObject{{"category","視聴者の反応"},{"headline","速報見出し"},{"body","確認済み速報本文"},{"references",QJsonArray{"comments"}}}},
+        {"newspaper", QJsonObject{{"headline","新聞見出し"},{"body",QStringLiteral("本文第一段落。\n本文第二段落。")}}}};
+    pressRow.insert("journalism", press);
+    QJsonObject pressDoc = aiDocument;
+    pressDoc.insert("rows", QJsonArray{pressRow});
+    const auto parsePress = [&] { return InfoDataService::parseReviewedArticles(QJsonDocument(pressDoc).toJson(), now); };
+    const auto publishedArticles = parsePress();
+    ok &= require(publishedArticles.size() == 2, "approved news and newspaper delivered separately");
+    testState.setReviewedAi(aiRows, aiItems, now - 1, publishedArticles);
+    ok &= require(testState.snapshot().reviewedArticles.isEmpty(), "expired journalism must be removed");
+    pressDoc.insert("publication", "review-required");
+    ok &= require(parsePress().isEmpty(), "private journalism cannot be broadcast");
+    pressDoc.insert("publication", "human-reviewed");
+    press.insert("coverage", QJsonArray{"comments"});
+    pressRow.insert("journalism", press);
+    pressDoc.insert("rows", QJsonArray{pressRow});
+    ok &= require(parsePress().size() == 1 && parsePress().first().kind == QStringLiteral("news"), "newspaper needs overlapping three-source evidence");
+    pressDoc.insert("rows", QJsonArray{pressRow,pressRow});
+    ok &= require(parsePress().isEmpty(), "duplicate live session is rejected");
     const QJsonObject giftRow{
         {"key", "fixture-giftevent"}, {"title", "公式ギフトイベント（テスト）"},
         {"userId", "123"}, {"name", "テスト配信者"}, {"rank", 1}, {"points", 1200},

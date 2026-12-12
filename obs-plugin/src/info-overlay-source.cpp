@@ -276,8 +276,34 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
             broadcastText(p, QRect(72, 697, 1180, 112), commentary, 30, ink, true);
             broadcastText(p, QRect(72, 812, 1180, 33), QStringLiteral("自動実況（数値テンプレート）｜公式順位の観測値・取得 %1 JST").arg(QDateTime::fromMSecsSinceEpoch(focus.observedAt, QTimeZone::utc()).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("HH:mm:ss"))), 22, blue);
         }
+    } else if (mode == Ranking && !state.reviewedArticles.isEmpty()) {
+        // Build pages from approved articles; do not fabricate an article from a review.
+        QList<QPair<int, QString>> pages;
+        for (int i = 0; i < state.reviewedArticles.size(); ++i) {
+            QString remaining = state.reviewedArticles.at(i).body;
+            while (!remaining.isEmpty()) {
+                qsizetype length = std::min<qsizetype>(300, remaining.size());
+                if (length < remaining.size()) {
+                    const auto boundary = remaining.lastIndexOf(QChar(0x3002), length - 1);
+                    if (boundary >= 100) length = boundary + 1;
+                    if (remaining.at(length - 1).isHighSurrogate()) --length;
+                }
+                pages.append({i, remaining.left(length).trimmed()});
+                remaining = remaining.mid(length).trimmed();
+            }
+        }
+        const auto &page = pages.at(headlineIndex(seconds, static_cast<int>(pages.size())));
+        const auto &article = state.reviewedArticles.at(page.first);
+        const QColor accent = article.kind == QStringLiteral("news") ? QColor("#b92d39") : QColor("#315b87");
+        const QString label = article.kind == QStringLiteral("news") ? QStringLiteral("AI配信者ニュース") : QStringLiteral("AI配信者新聞");
+        broadcastText(p, QRect(72, 230, 1180, 65), label + QStringLiteral("｜") + article.platform, 42, accent, true);
+        broadcastText(p, QRect(72, 300, 1180, 48), QStringLiteral("%1｜人間確認済み｜承認 %2 JST").arg(article.category,
+            QDateTime::fromMSecsSinceEpoch(article.approvedAt, QTimeZone::utc()).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("HH:mm:ss"))), 26, ink);
+        broadcastText(p, QRect(72, 358, 1180, 125), article.headline, 46, ink, true);
+        broadcastText(p, QRect(72, 492, 1180, 290), page.second, 36, ink);
+        broadcastText(p, QRect(72, 795, 1180, 49), QStringLiteral("出典：KANACHIN LIVE AI RANKING｜根拠 %1").arg(article.evidence), 23, accent);
     } else if (mode == Ranking) {
-        // The current public API contains approved reviews, not the unpublished newspaper/news drafts.
+        // Without approved journalism, present only the approved review fallback.
         const int count = static_cast<int>(state.reviewedAiItems.size());
         const int index = headlineIndex(seconds, count);
         const bool hasReview = index >= 0;
@@ -497,7 +523,10 @@ QString tickerMessage(const LiveInfoSnapshot &state, bool includeComments)
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【気象庁速報】%1").arg(item));
 	}
-	for (const QString &item : state.news) {
+	for (const auto &article : state.reviewedArticles.mid(0, 5)) {
+        items.append(QStringLiteral("【%1｜%2】%3").arg(article.kind == QStringLiteral("news") ? QStringLiteral("AI配信者ニュース") : QStringLiteral("AI配信者新聞"), article.platform, article.headline));
+    }
+    for (const QString &item : state.news) {
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【ニュース】%1").arg(item));
 	}

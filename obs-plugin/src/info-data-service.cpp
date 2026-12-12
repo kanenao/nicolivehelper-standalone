@@ -115,7 +115,7 @@ InfoDataService::InfoDataService(QObject *parent)
 	m_newsTimer.setInterval(5 * 60 * 1000);
 	m_alertTimer.setInterval(60 * 1000);
 	m_rankingTimer.setInterval(10 * 1000);
-	m_reviewedAiTimer.setInterval(30 * 1000);
+	m_reviewedAiTimer.setInterval(10 * 1000);
 	m_officialGiftTimer.setInterval(60 * 1000);
 	connect(&m_officialGiftTimer, &QTimer::timeout, this, &InfoDataService::refreshOfficialGifts);
 	m_reviewedAiExpiryTimer.setSingleShot(true);
@@ -593,6 +593,104 @@ QStringList InfoDataService::parseRankingPayload(const QByteArray &payload,
 	return result.size() > 1 ? result : QStringList{};
 }
 
+QList<ReviewedArticle> InfoDataService::parseReviewedArticles(const QByteArray &payload, qint64 now)
+{
+    const auto root = QJsonDocument::fromJson(payload).object();
+    const auto integer = [](const QJsonValue &v) -> qint64 {
+        const double n = v.toDouble(-1);
+        return std::isfinite(n) && n >= 0 && n <= 9007199254740991.0 && std::floor(n) == n
+            ? static_cast<qint64>(n) : -1;
+    };
+    const auto clean = [](const QJsonValue &v, qsizetype max, bool multiline = false) -> QString {
+        if (!v.isString()) return {};
+        QString str = v.toString().trimmed();
+        if (str.isEmpty() || str.size() > max) return {};
+        for (const QChar ch : str) {
+            const ushort u = ch.unicode();
+            if ((u < 32 && !(multiline && u == 10)) || u == 127 || u == 60 || u == 62
+                || (u >= 0x202a && u <= 0x202e) || (u >= 0x2066 && u <= 0x2069))
+                return {};
+        }
+        return str;
+    };
+    const qint64 published = integer(root.value(QStringLiteral("generatedAt")));
+    const qint64 expires = integer(root.value(QStringLiteral("expiresAt")));
+    const auto rows = root.value(QStringLiteral("rows")).toArray();
+    if (integer(root.value(QStringLiteral("schema"))) != 1
+        || root.value(QStringLiteral("status")).toString() != QStringLiteral("ok")
+        || root.value(QStringLiteral("publication")).toString() != QStringLiteral("human-reviewed")
+        || published <= 0 || published > now || now - published > 90000
+        || expires <= now || expires > published + 90000 || rows.size() > 150) return {};
+    QList<ReviewedArticle> articles;
+    QSet<QString> seen;
+    const QStringList media{QStringLiteral("comments"), QStringLiteral("audio"), QStringLiteral("video")};
+    const QStringList categories{QStringLiteral("配信の展開"), QStringLiteral("視聴者の反応"), QStringLiteral("順位・勢い"),
+        QStringLiteral("ギフト・広告"), QStringLiteral("公式イベント")};
+    for (const auto &v : rows) {
+        const auto row = v.toObject();
+        const QString platform = row.value(QStringLiteral("platform")).toString();
+        const QString id = row.value(QStringLiteral("id")).toString();
+        const bool idOk = platform == QStringLiteral("nico") ? QRegularExpression(QStringLiteral("^lv[0-9]{5,15}$")).match(id).hasMatch()
+            : platform == QStringLiteral("kick") && QRegularExpression(QStringLiteral("^[a-z0-9_-]{1,40}$")).match(id).hasMatch();
+        const qint64 start = integer(row.value(QStringLiteral("startedAt")));
+        const qint64 observed = integer(row.value(QStringLiteral("observedAt")));
+        const qint64 generated = integer(row.value(QStringLiteral("generatedAt")));
+        const qint64 approved = integer(row.value(QStringLiteral("approvedAt")));
+        const qint64 rowExpiry = integer(row.value(QStringLiteral("expiresAt")));
+        const QString identity = platform + QLatin1Char('|') + id;
+        const QString key = identity + QLatin1Char('|') + QString::number(start);
+        if (!idOk || start < 0 || observed < start || observed > now || now - observed >= 300000
+            || generated < observed || approved < generated || approved > published
+            || rowExpiry != observed + 300000 || expires > rowExpiry
+            || row.value(QStringLiteral("key")).toString() != key) continue;
+        // Ambiguous duplicate sessions invalidate the entire publication.
+        if (seen.contains(identity)) return {};
+        seen.insert(identity);
+        const auto press = row.value(QStringLiteral("journalism")).toObject();
+        if (press.isEmpty() || !press.value(QStringLiteral("coverage")).isArray()) continue;
+        const auto intervals = press.value(QStringLiteral("intervals")).toObject();
+        QStringList coverage;
+        qint64 overlapStart = 0, overlapEnd = observed;
+        bool valid = true;
+        for (const auto &cv : press.value(QStringLiteral("coverage")).toArray()) {
+            const QString kind = cv.toString();
+            const auto interval = intervals.value(kind).toObject();
+            const qint64 from = integer(interval.value(QStringLiteral("from")));
+            const qint64 to = integer(interval.value(QStringLiteral("to")));
+            if (!media.contains(kind) || coverage.contains(kind) || from < start || to <= from
+                || to > observed || observed - to > 300000 || to - from > 180000) {
+                valid = false; break;
+            }
+            coverage.append(kind);
+            overlapStart = std::max(overlapStart, from);
+            overlapEnd = std::min(overlapEnd, to);
+        }
+        if (!valid) continue;
+        const QString name = platform == QStringLiteral("nico") ? QStringLiteral("ニコニコ") : QStringLiteral("Kick");
+        const auto news = press.value(QStringLiteral("news")).toObject();
+        const QString headline = clean(news.value(QStringLiteral("headline")), 120);
+        const QString body = clean(news.value(QStringLiteral("body")), 300);
+        const QString category = clean(news.value(QStringLiteral("category")), 32);
+        QStringList refs;
+        bool refsOk = news.value(QStringLiteral("references")).isArray();
+        for (const auto &ref : news.value(QStringLiteral("references")).toArray()) {
+            const QString source = ref.toString();
+            if (refs.contains(source) || (source != QStringLiteral("metrics") && !coverage.contains(source))) refsOk = false;
+            refs.append(source);
+        }
+        if (refsOk && !refs.isEmpty() && categories.contains(category) && !headline.isEmpty() && !body.isEmpty())
+            articles.append({name, key, QStringLiteral("news"), category, headline, body, refs.join(QStringLiteral(" / ")), approved, expires});
+        const auto paper = press.value(QStringLiteral("newspaper")).toObject();
+        const QString paperHead = clean(paper.value(QStringLiteral("headline")), 120);
+        const QString paperBody = clean(paper.value(QStringLiteral("body")), 1500, true);
+        if (coverage.size() == 3 && overlapEnd > overlapStart && !paperHead.isEmpty() && !paperBody.isEmpty())
+            articles.append({name, key, QStringLiteral("newspaper"), QStringLiteral("配信記事"), paperHead, paperBody,
+                QStringLiteral("comments / audio / video"), approved, expires});
+    }
+    std::stable_sort(articles.begin(), articles.end(), [](const auto &a, const auto &b) { return a.approvedAt > b.approvedAt; });
+    return articles;
+}
+
 QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload, QList<ReviewedAiItem> *items, qint64 *expiry)
 {
 	if (items)
@@ -832,13 +930,14 @@ void InfoDataService::refreshReviewedAi()
 			QList<ReviewedAiItem> items;
 			qint64 expiresAt = 0;
 			const QStringList rows = parseReviewedAiPayload(payload, &items, &expiresAt);
+			const auto articles = parseReviewedArticles(payload, QDateTime::currentMSecsSinceEpoch());
 			const qint64 remaining = expiresAt - QDateTime::currentMSecsSinceEpoch();
 			if (rows.isEmpty() || remaining <= 0) {
 				clearReviewedAi();
 				return;
 			}
 			m_lastReviewedAi = rows;
-			liveInfoState().setReviewedAi(rows, items, expiresAt);
+			liveInfoState().setReviewedAi(rows, items, expiresAt, articles);
 			m_reviewedAiExpiryTimer.start(static_cast<int>(std::clamp<qint64>(remaining, 1, 90000)));
 			emit reviewedAiChanged(rows);
 		},

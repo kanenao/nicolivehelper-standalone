@@ -52,11 +52,12 @@ void LiveInfoState::setKickRanking(const QStringList &value)
 	m_state.kickRanking = value;
 }
 
-void LiveInfoState::setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items, qint64 expiresAt)
+void LiveInfoState::setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items, qint64 expiresAt, const QList<ReviewedArticle> &articles)
 {
 	QMutexLocker lock(&m_mutex);
 	m_state.reviewedAi = value;
 	m_state.reviewedAiItems = items;
+	m_state.reviewedArticles = articles;
 	m_state.reviewedAiExpiresAt = expiresAt;
 }
 
@@ -92,6 +93,7 @@ LiveInfoSnapshot LiveInfoState::snapshot() const
 	if (result.reviewedAiExpiresAt <= QDateTime::currentMSecsSinceEpoch()) {
 		result.reviewedAi.clear();
 		result.reviewedAiItems.clear();
+		result.reviewedArticles.clear();
 	}
 	if (result.officialGiftsExpiresAt <= QDateTime::currentMSecsSinceEpoch())
 		result.officialGifts.clear();

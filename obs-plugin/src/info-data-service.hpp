@@ -29,6 +29,7 @@ public:
 	static QStringList parseRssPayload(const QByteArray &payload, int limit = 5);
 	static QStringList parseJmaAtomPayload(const QByteArray &payload, int limit = 10);
 	static QStringList parseRankingPayload(const QByteArray &payload, const QString &platform, int limit = 10);
+	static QList<ReviewedArticle> parseReviewedArticles(const QByteArray &payload, qint64 now);
 	static QStringList parseReviewedAiPayload(const QByteArray &payload, QList<ReviewedAiItem> *items = nullptr, qint64 *expiresAt = nullptr);
 
 static QList<OfficialGiftStanding> parseOfficialGiftPayload(const QByteArray &payload, qint64 now, qint64 *expiry = nullptr);
