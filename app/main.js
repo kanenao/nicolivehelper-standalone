@@ -89,6 +89,15 @@ let mirrorPlayerWindowTitle = '';
 const obsMirrorService = new ObsMirrorService();
 const infoBroadcastService = new InfoBroadcastService({ userDataPath: CONFIG_DIR });
 
+function syncInfoBroadcastAutoStart() {
+  if (process.platform !== 'win32') return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: infoBroadcastService.settings.autoStart === true });
+  } catch (error) {
+    console.warn('[InfoBroadcast] Could not update Windows startup setting:', error.message);
+  }
+}
+
 // メモリ上にキャッシュする Cookie リスト
 let cachedCookies = [];
 
@@ -1497,9 +1506,14 @@ ipcMain.handle('obs-mirror-get-status', () => obsMirrorService.getStatus());
 ipcMain.on('obs-mirror-comment', (event, comment) => obsMirrorService.pushComment(comment));
 
 ipcMain.handle('obs-info-get-settings', () => infoBroadcastService.settings);
-ipcMain.handle('obs-info-update-settings', (event, options) => infoBroadcastService.updateSettings(options || {}));
+ipcMain.handle('obs-info-update-settings', (event, options) => {
+  const settings = infoBroadcastService.updateSettings(options || {});
+  syncInfoBroadcastAutoStart();
+  return settings;
+});
 ipcMain.handle('obs-info-start', async (event, options) => {
   if (options) infoBroadcastService.updateSettings(options);
+  syncInfoBroadcastAutoStart();
   return await infoBroadcastService.start();
 });
 ipcMain.handle('obs-info-stop', () => infoBroadcastService.stop());
@@ -1638,6 +1652,7 @@ app.on('browser-window-created', (event, win) => {
 // アプリ起動フロー
 app.whenReady().then(async () => {
   console.log('[STSen] App is ready.');
+  syncInfoBroadcastAutoStart();
 
   setupRequestHeaderInterceptor();
   await restoreSavedCookies();
