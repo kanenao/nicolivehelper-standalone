@@ -412,7 +412,7 @@ class InfoBroadcastService {
     if (this.running) return this.getStatus();
     this.running = true;
     this.state.running = true;
-    this.schedule(() => this.refreshWeather(), 10 * 60 * 1000);
+    this.schedule(() => this.refreshWeather(), 30 * 60 * 1000);
     this.schedule(() => this.refreshNews(), 5 * 60 * 1000);
     this.schedule(() => this.refreshStreamers(), 15 * 1000);
     this.schedule(() => this.refreshAiNews(), 60 * 1000);
@@ -474,7 +474,9 @@ class InfoBroadcastService {
     return this.runExclusive('news', async () => {
       try {
         const xml = await this.requestText(this.settings.newsRssUrl, 2 * 1024 * 1024);
-        const items = parseRssFeed(xml, 'NHKニュース');
+        const hostname = new URL(this.settings.newsRssUrl).hostname.replace(/^www\./, '');
+        const source = hostname.endsWith('nhk.or.jp') ? 'NHKニュース' : hostname;
+        const items = parseRssFeed(xml, source);
         this.state.news = { status: items.length ? 'ok' : 'empty', checkedAt: Date.now(), items: items.slice(0, 30) };
       } catch (error) {
         this.state.news = Object.assign({}, this.state.news, { status: this.state.news.items.length ? 'stale' : 'error', checkedAt: Date.now(), error: safeText(error.message, 160) });
