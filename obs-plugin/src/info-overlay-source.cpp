@@ -183,6 +183,7 @@ void overlayUpdate(void *opaque, obs_data_t *settings)
 	if (!data)
 		return;
 	const char *title = obs_data_get_string(settings, "title");
+	QMutexLocker lock(&data->mutex);
 	data->title = title && *title ? QString::fromUtf8(title)
 				      : QStringLiteral("KANACHIN LIVE INFO");
 	data->dirty = true;
@@ -273,6 +274,189 @@ void overlayRender(void *opaque, gs_effect_t *effect)
 }
 } // namespace
 
+
+namespace {
+constexpr uint32_t kTickerWidth = 1920;
+constexpr uint32_t kTickerHeight = 112;
+
+struct InfoTickerSource {
+	QMutex mutex;
+	QString title = QStringLiteral("KANACHIN LIVE INFO");
+	QString text = QStringLiteral("情報取得を開始すると、ニュース・気象速報を表示します");
+	QImage image;
+	gs_texture_t *texture = nullptr;
+	double offset = static_cast<double>(kTickerWidth);
+	float speed = 120.0f;
+	bool dirty = true;
+};
+
+QString tickerMessage(const LiveInfoSnapshot &state)
+{
+	QStringList items;
+	for (const QString &item : state.alerts) {
+		if (!item.trimmed().isEmpty())
+			items.append(QStringLiteral("【気象庁速報】%1").arg(item));
+	}
+	for (const QString &item : state.news) {
+		if (!item.trimmed().isEmpty())
+			items.append(QStringLiteral("【ニュース】%1").arg(item));
+	}
+	if (items.isEmpty())
+		return QStringLiteral("現在、表示対象の速報はありません｜KANACHIN LIVE INFO");
+	return items.join(QStringLiteral("　　　◆　　　"));
+}
+
+const char *tickerName(void *)
+{
+	return "KANACHIN LIVE INFO｜速報テロップ";
+}
+
+void *tickerCreate(obs_data_t *settings, obs_source_t *)
+{
+	auto *data = new InfoTickerSource();
+	const char *title = obs_data_get_string(settings, "title");
+	if (title && *title)
+		data->title = QString::fromUtf8(title);
+	const double speed = obs_data_get_double(settings, "speed");
+	if (std::isfinite(speed))
+		data->speed = static_cast<float>(std::clamp(speed, 40.0, 300.0));
+	return data;
+}
+
+void tickerDestroy(void *opaque)
+{
+	auto *data = static_cast<InfoTickerSource *>(opaque);
+	if (!data)
+		return;
+	if (data->texture) {
+		obs_enter_graphics();
+		gs_texture_destroy(data->texture);
+		obs_leave_graphics();
+	}
+	delete data;
+}
+
+void tickerUpdate(void *opaque, obs_data_t *settings)
+{
+	auto *data = static_cast<InfoTickerSource *>(opaque);
+	if (!data)
+		return;
+	const char *title = obs_data_get_string(settings, "title");
+	const double speed = obs_data_get_double(settings, "speed");
+	QMutexLocker lock(&data->mutex);
+	data->title = title && *title ? QString::fromUtf8(title)
+				      : QStringLiteral("KANACHIN LIVE INFO");
+	if (std::isfinite(speed))
+		data->speed = static_cast<float>(std::clamp(speed, 40.0, 300.0));
+	data->offset = static_cast<double>(kTickerWidth);
+	data->dirty = true;
+}
+
+void tickerDefaults(obs_data_t *settings)
+{
+	obs_data_set_default_string(settings, "title", "KANACHIN LIVE INFO");
+	obs_data_set_default_double(settings, "speed", 120.0);
+}
+
+obs_properties_t *tickerProperties(void *)
+{
+	obs_properties_t *properties = obs_properties_create();
+	obs_properties_add_text(properties, "title", "番組タイトル", OBS_TEXT_DEFAULT);
+	obs_properties_add_float_slider(properties, "speed", "テロップ速度（px/秒）", 40.0, 300.0, 10.0);
+	return properties;
+}
+
+uint32_t tickerWidth(void *) { return kTickerWidth; }
+uint32_t tickerHeight(void *) { return kTickerHeight; }
+
+void tickerTick(void *opaque, float seconds)
+{
+	auto *data = static_cast<InfoTickerSource *>(opaque);
+	if (!data)
+		return;
+
+	const QString nextText = tickerMessage(liveInfoState().snapshot());
+	QMutexLocker lock(&data->mutex);
+	if (nextText != data->text) {
+		data->text = nextText;
+		data->offset = static_cast<double>(kTickerWidth);
+	}
+	data->offset -= static_cast<double>(data->speed) * std::clamp(static_cast<double>(seconds), 0.0, 0.1);
+
+	QImage image(kTickerWidth, kTickerHeight, QImage::Format_ARGB32);
+	image.fill(Qt::transparent);
+	QPainter painter(&image);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+	QLinearGradient background(0, 0, kTickerWidth, 0);
+	background.setColorAt(0.0, QColor(QStringLiteral("#102c4d")));
+	background.setColorAt(0.55, QColor(QStringLiteral("#174b78")));
+	background.setColorAt(1.0, QColor(QStringLiteral("#102c4d")));
+	painter.setPen(Qt::NoPen);
+	painter.setBrush(background);
+	painter.drawRoundedRect(QRect(0, 0, kTickerWidth, kTickerHeight), 12, 12);
+
+	painter.setBrush(QColor(QStringLiteral("#d83c36")));
+	painter.drawRoundedRect(QRect(18, 18, 190, 76), 9, 9);
+	painter.setPen(Qt::white);
+	painter.setFont(QFont(QStringLiteral("Meiryo"), 25, QFont::Bold));
+	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, QStringLiteral("LIVE速報"));
+
+	painter.setFont(QFont(QStringLiteral("Meiryo"), 27, QFont::DemiBold));
+	const QFontMetrics metrics(painter.font());
+	const int textWidth = metrics.horizontalAdvance(data->text);
+	if (data->offset + textWidth < 200)
+		data->offset = static_cast<double>(kTickerWidth);
+	painter.setPen(QColor(QStringLiteral("#ffffff")));
+	painter.drawText(QRect(static_cast<int>(data->offset), 12, textWidth + 20, 88),
+			 Qt::AlignVCenter | Qt::AlignLeft, data->text);
+
+	const QDateTime now = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60);
+	painter.setFont(QFont(QStringLiteral("Meiryo"), 17, QFont::Bold));
+	painter.setPen(QColor(QStringLiteral("#dbeafe")));
+	painter.drawText(QRect(1650, 14, 250, 30), Qt::AlignRight | Qt::AlignVCenter,
+			 now.toString(QStringLiteral("HH:mm:ss")));
+	painter.end();
+
+	data->image = std::move(image);
+	data->dirty = true;
+}
+
+void tickerRender(void *opaque, gs_effect_t *effect)
+{
+	auto *data = static_cast<InfoTickerSource *>(opaque);
+	if (!data || !effect)
+		return;
+
+	QImage image;
+	{
+		QMutexLocker lock(&data->mutex);
+		if (data->dirty) {
+			image = data->image;
+			data->dirty = false;
+		}
+	}
+	if (!image.isNull()) {
+		const uint8_t *pixels = image.constBits();
+		if (!data->texture) {
+			data->texture = gs_texture_create(kTickerWidth, kTickerHeight, GS_BGRA,
+							 1, &pixels, GS_DYNAMIC);
+		} else {
+			gs_texture_set_image(data->texture, pixels,
+					     static_cast<uint32_t>(image.bytesPerLine()), false);
+		}
+	}
+	if (!data->texture)
+		return;
+
+	gs_eparam_t *imageParam = gs_effect_get_param_by_name(effect, "image");
+	if (!imageParam)
+		return;
+	gs_effect_set_texture(imageParam, data->texture);
+	while (gs_effect_loop(effect, "Draw"))
+		gs_draw_sprite(data->texture, 0, kTickerWidth, kTickerHeight);
+}
+} // namespace
+
 void register_info_overlay_source()
 {
 	obs_source_info info{};
@@ -290,4 +474,20 @@ void register_info_overlay_source()
 	info.video_tick = overlayTick;
 	info.video_render = overlayRender;
 	obs_register_source(&info);
+
+	obs_source_info ticker{};
+	ticker.id = "kanachin_live_info_ticker";
+	ticker.type = OBS_SOURCE_TYPE_INPUT;
+	ticker.output_flags = OBS_SOURCE_VIDEO;
+	ticker.get_name = tickerName;
+	ticker.create = tickerCreate;
+	ticker.destroy = tickerDestroy;
+	ticker.get_defaults = tickerDefaults;
+	ticker.get_properties = tickerProperties;
+	ticker.update = tickerUpdate;
+	ticker.get_width = tickerWidth;
+	ticker.get_height = tickerHeight;
+	ticker.video_tick = tickerTick;
+	ticker.video_render = tickerRender;
+	obs_register_source(&ticker);
 }
