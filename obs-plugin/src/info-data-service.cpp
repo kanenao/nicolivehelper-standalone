@@ -67,7 +67,7 @@ QString firstNonEmpty(const QJsonArray &values)
 } // namespace
 
 InfoDataService::InfoDataService(QObject *parent)
-	: QObject(parent), m_network(this)
+	: QObject(parent), m_network()
 {
 	m_weatherTimer.setInterval(30 * 60 * 1000);
 	m_newsTimer.setInterval(5 * 60 * 1000);
