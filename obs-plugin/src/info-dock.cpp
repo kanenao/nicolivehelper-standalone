@@ -212,19 +212,19 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		[this](const QStringList &items) {
 			m_nicoRankingLabel->setText(items.isEmpty()
 				? QStringLiteral("ランキングデータはありません")
-				: items.join(QStringLiteral("\\n")));
+				: items.join(QStringLiteral("\n")));
 		});
 	connect(m_dataService, &InfoDataService::kickRankingChanged, this,
 		[this](const QStringList &items) {
 			m_kickRankingLabel->setText(items.isEmpty()
 				? QStringLiteral("ランキングデータはありません")
-				: items.join(QStringLiteral("\\n")));
+				: items.join(QStringLiteral("\n")));
 		});
 	connect(m_dataService, &InfoDataService::reviewedAiChanged, this,
 		[this](const QStringList &items) {
 			m_reviewedAiLabel->setText(items.isEmpty()
 				? QStringLiteral("現在、有効な人間確認済みAIレビューはありません")
-				: items.join(QStringLiteral("\\n")));
+				: items.join(QStringLiteral("\n")));
 		});
 
 	auto *clockTimer = new QTimer(this);
