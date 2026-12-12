@@ -183,7 +183,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	auto *clockTimer = new QTimer(this);
 	connect(clockTimer, &QTimer::timeout, this, [this]() {
 		m_clockLabel->setText(
-			QDateTime::currentDateTime().toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
+			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
 	});
 	clockTimer->start(1000);
 	m_clockLabel->setText(
