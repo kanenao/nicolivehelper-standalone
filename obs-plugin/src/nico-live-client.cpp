@@ -490,8 +490,11 @@ void NicoLiveClient::processSegmentReply(QNetworkReply *reply)
 		const QString name = comment.userName.trimmed().isEmpty()
 			? QStringLiteral("匿名") : safeCommentText(comment.userName);
 		const QString content = safeCommentText(comment.content);
-		if (!content.isEmpty())
-			emit commentReceived(QStringLiteral("%1：%2").arg(name, content));
+		if (!content.isEmpty()) {
+            emit commentReceived(QStringLiteral("%1：%2").arg(name, content));
+            if (!comment.userId.isEmpty() && !comment.messageId.isEmpty())
+                emit identifiedCommentReceived(comment.userId, comment.content);
+        }
 	}
 }
 

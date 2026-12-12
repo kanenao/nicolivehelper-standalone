@@ -1,4 +1,5 @@
 #include "video-request-queue.hpp"
+#include "video-vote.hpp"
 
 #include <QDebug>
 #include <QDir>
@@ -77,6 +78,23 @@ int main()
     ok &= require(queue.enqueue(QStringLiteral("YouTube"), remote, &error, QStringLiteral("https://youtu.be/abcdefghijk")), "authorized source with YouTube metadata");
     ok &= require(queue.takeNext(&current) && current.platformUrl.contains(QStringLiteral("sm123456")), "platform metadata survives dequeue");
     ok &= require(queue.takeNext(&current) && current.platformUrl.contains(QStringLiteral("abcdefghijk")), "YouTube metadata survives dequeue");
+    VideoVote vote;
+    vote.begin(QStringLiteral("123456"), 1000);
+    ok &= require(!vote.vote({}, QStringLiteral("2 123456"), 2000), "unidentified voter rejected");
+    ok &= require(!vote.vote(QStringLiteral("a"), QStringLiteral("2 000000"), 2000), "old poll code rejected");
+    ok &= require(vote.vote(QStringLiteral("a"), QStringLiteral("2 123456"), 2000), "identified vote accepted");
+    ok &= require(!vote.vote(QStringLiteral("a"), QStringLiteral("1 123456"), 3000), "one vote per identity");
+    ok &= require(vote.result(20000) == VideoVote::Pending, "vote must remain open until deadline");
+    ok &= require(vote.result(21000) == VideoVote::Skip, "skip majority");
+    ok &= require(!vote.vote(QStringLiteral("b"), QStringLiteral("1 123456"), 21000), "late vote rejected");
+    vote.begin(QStringLiteral("654321"), 30000);
+    ok &= require(vote.result(50000) == VideoVote::Continue, "no votes continue");
+    vote.begin(QStringLiteral("222222"), 60000);
+    vote.vote(QStringLiteral("a"), QStringLiteral("1 222222"), 61000);
+    vote.vote(QStringLiteral("b"), QStringLiteral("2 222222"), 61000);
+    ok &= require(vote.result(80000) == VideoVote::Continue, "tie continues");
+    vote.cancel();
+    ok &= require(!vote.active() && vote.result(90000) == VideoVote::Pending, "cancel removes votes");
 	if (!ok)
 		return 1;
 	qInfo() << "PASS: video request validation, queue ordering, persistence-safe entries and limits";

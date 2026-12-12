@@ -68,6 +68,12 @@ void LiveInfoState::setOfficialGifts(const QList<OfficialGiftStanding> &items, q
     m_state.officialGiftsExpiresAt = expiresAt;
 }
 
+void LiveInfoState::setVideoVote(const QString &value)
+{
+    QMutexLocker lock(&m_mutex);
+    m_state.videoVote = value;
+}
+
 void LiveInfoState::setComments(const QStringList &value)
 {
 	QMutexLocker lock(&m_mutex);

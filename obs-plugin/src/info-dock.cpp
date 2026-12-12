@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QRandomGenerator>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -256,6 +257,13 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	videoAddRow->addWidget(videoAddButton);
 	videoAddRow->addWidget(m_videoAutoNextCheck, 1);
 	videoLayout->addLayout(videoAddRow);
+    m_videoVoteEnabled = new QCheckBox(QStringLiteral("自分の放送で視聴継続アンケートを自動実施（コメント投票）"), videoBox);
+    videoLayout->addWidget(m_videoVoteEnabled);
+    m_videoVoteLabel = makeSectionLabel(QStringLiteral("アンケート待機中｜再生30秒後、20秒間投票"), videoBox);
+    videoLayout->addWidget(m_videoVoteLabel);
+    connect(m_videoVoteEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!enabled) cancelVideoVote();
+    });
 	m_videoQueueList = new QListWidget(videoBox);
 	m_videoQueueList->setMaximumHeight(132);
 	videoLayout->addWidget(m_videoQueueList);
@@ -489,9 +497,13 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/lastLiveId"), liveId);
 		settings.sync();
+		cancelVideoVote();
+		m_videoVoteEnabled->setChecked(false);
 		m_nicoClient->connectToLive(liveId);
 	});
 	connect(nicoDisconnectButton, &QPushButton::clicked, this, [this]() {
+		cancelVideoVote();
+		m_videoVoteEnabled->setChecked(false);
 		m_nicoClient->disconnectFromLive();
 		stopNicoMediaSource();
 	});
@@ -564,7 +576,12 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		settings.sync();
 	});
 
-	connect(m_nicoClient, &NicoLiveClient::commentReceived, this,
+	connect(m_nicoClient, &NicoLiveClient::identifiedCommentReceived, this,
+        [this](const QString &id, const QString &content) {
+            if (m_videoVote.active() && m_nicoClient->liveId() == m_voteRoom && m_videoVote.vote(id, content, m_voteClock.elapsed()))
+                updateVideoVote();
+        });
+    connect(m_nicoClient, &NicoLiveClient::commentReceived, this,
 		[this](const QString &comment) {
 			m_recentNicoComments.prepend(comment);
 			while (m_recentNicoComments.size() > 8)
@@ -591,7 +608,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	connect(m_nicoClient, &NicoLiveClient::videoStreamUrlChanged, this,
 		[this](const QString &url) { attachNicoMediaSource(url); });
 	connect(m_nicoClient, &NicoLiveClient::broadcastEnded, this,
-		[this]() { stopNicoMediaSource(); });
+		[this]() { cancelVideoVote(); m_videoVoteEnabled->setChecked(false); stopNicoMediaSource(); });
 
 	connect(applyButton, &QPushButton::clicked, this, [this]() {
 		applySettings();
@@ -907,6 +924,8 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 	obs_source_release(currentSceneSource);
 	obs_source_media_restart(m_videoRequestSource);
 	m_currentVideoTitle = request.title;
+	m_videoVoteOffered = false;
+	m_voteClock.start();
 	m_videoIsPlaying = true;
 	m_videoPlaybackTimer->start();
 	m_videoStatusLabel->setText(QStringLiteral("再生中：%1").arg(m_currentVideoTitle));
@@ -915,6 +934,7 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 
 void KanachinInfoDock::playNextVideoRequest()
 {
+	cancelVideoVote();
 	if (liveInfoState().snapshot().earthquake.severe()) {
 		stopVideoRequest();
 		m_videoStatusLabel->setText(QStringLiteral("緊急特番中のため動画再生を保留しています"));
@@ -945,6 +965,7 @@ void KanachinInfoDock::playNextVideoRequest()
 
 void KanachinInfoDock::stopVideoRequest()
 {
+	cancelVideoVote();
 	if (m_videoPlaybackTimer)
 		m_videoPlaybackTimer->stop();
 	m_videoIsPlaying = false;
@@ -967,8 +988,12 @@ void KanachinInfoDock::updateVideoPlayback()
 	if (!m_videoIsPlaying || !m_videoRequestSource)
 		return;
 	const obs_media_state state = obs_source_media_get_state(m_videoRequestSource);
-	if (state != OBS_MEDIA_STATE_ENDED && state != OBS_MEDIA_STATE_ERROR)
+	if (state != OBS_MEDIA_STATE_ENDED && state != OBS_MEDIA_STATE_ERROR) {
+		if (state == OBS_MEDIA_STATE_PLAYING) updateVideoVote();
+		else if (m_videoVote.active()) cancelVideoVote();
 		return;
+	}
+	cancelVideoVote();
 
 	m_videoPlaybackTimer->stop();
 	m_videoIsPlaying = false;
@@ -977,6 +1002,58 @@ void KanachinInfoDock::updateVideoPlayback()
 		: QStringLiteral("再生エラー：%1").arg(m_currentVideoTitle));
 	if (m_videoAutoNextCheck->isChecked() && !m_videoQueue.isEmpty())
 		playNextVideoRequest();
+}
+
+void KanachinInfoDock::cancelVideoVote()
+{
+    m_videoVote.cancel();
+    m_voteRoom.clear();
+    liveInfoState().setVideoVote({});
+    if (m_videoVoteLabel) m_videoVoteLabel->setText(QStringLiteral("アンケート待機中"));
+}
+
+void KanachinInfoDock::updateVideoVote()
+{
+    const auto snapshot = liveInfoState().snapshot();
+    if (!m_videoVoteEnabled || !m_videoVoteEnabled->isChecked() || !snapshot.streaming
+        || snapshot.earthquake.severe() || !m_videoIsPlaying || !m_videoRequestSource
+        || !m_nicoClient || m_nicoClient->liveId().isEmpty() || !obs_source_active(m_videoRequestSource)) {
+        if (m_videoVote.active()) cancelVideoVote();
+        return;
+    }
+    if (m_videoVote.active() && m_nicoClient->liveId() != m_voteRoom) {
+        cancelVideoVote();
+        return;
+    }
+    const qint64 now = m_voteClock.elapsed();
+    if (!m_videoVoteOffered && obs_source_media_get_time(m_videoRequestSource) >= 30000) {
+        const qint64 duration = obs_source_media_get_duration(m_videoRequestSource);
+        if (duration > 0 && duration - obs_source_media_get_time(m_videoRequestSource) < 22000) {
+            m_videoVoteOffered = true;
+            return;
+        }
+        m_videoVoteOffered = true;
+        m_voteRoom = m_nicoClient->liveId();
+        m_videoVote.begin(QString::number(QRandomGenerator::global()->bounded(100000, 1000000)), now);
+    }
+    if (!m_videoVote.active()) return;
+    const auto result = m_videoVote.result(now);
+    if (result != VideoVote::Pending) {
+        const int yes = m_videoVote.yes(), no = m_videoVote.no();
+        cancelVideoVote();
+        if (result == VideoVote::Skip) {
+            if (m_videoQueue.isEmpty()) stopVideoRequest();
+            else playNextVideoRequest();
+            m_videoVoteLabel->setText(QStringLiteral("投票終了：次の動画へ（継続 %1／次へ %2）").arg(yes).arg(no));
+        } else {
+            m_videoVoteLabel->setText(QStringLiteral("投票終了：視聴継続（継続 %1／次へ %2）").arg(yes).arg(no));
+        }
+        return;
+    }
+    const QString label = QStringLiteral("このまま見る？｜1 %1 継続 %2票｜2 %1 次へ %3票｜残り %4秒")
+        .arg(m_videoVote.code()).arg(m_videoVote.yes()).arg(m_videoVote.no()).arg(m_videoVote.remaining(now));
+    liveInfoState().setVideoVote(label);
+    m_videoVoteLabel->setText(label);
 }
 
 void KanachinInfoDock::clearVideoRequestSource()
@@ -1262,6 +1339,7 @@ void KanachinInfoDock::updateEarthquakeSpeech()
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
+	if (!streaming) cancelVideoVote();
     if (m_casterVoice) m_casterVoice->setEnabled(!streaming && !m_casterVoice->currentData().toString().isEmpty());
     if (m_casterPreview) m_casterPreview->setEnabled(!streaming && m_commentSpeech->hasJapaneseVoice());
     if (streaming && m_commentSpeech) m_commentSpeech->stop();

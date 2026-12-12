@@ -5,6 +5,8 @@
 #include "earthquake-speech.hpp"
 #include "caster-voice.hpp"
 #include "video-request-queue.hpp"
+#include "video-vote.hpp"
+#include <QElapsedTimer>
 
 #include <obs.h>
 
@@ -42,6 +44,8 @@ private:
 	void playNextVideoRequest();
 	void stopVideoRequest();
 	void updateVideoPlayback();
+	void updateVideoVote();
+	void cancelVideoVote();
 	bool attachVideoRequestSource(const VideoRequest &request);
 	void clearVideoRequestSource();
 	void refreshSceneChoices();
@@ -81,6 +85,12 @@ private:
 	QListWidget *m_videoQueueList = nullptr;
 	QLabel *m_videoStatusLabel = nullptr;
 	QCheckBox *m_videoAutoNextCheck = nullptr;
+	QCheckBox *m_videoVoteEnabled = nullptr;
+	QLabel *m_videoVoteLabel = nullptr;
+	VideoVote m_videoVote;
+	QElapsedTimer m_voteClock;
+	QString m_voteRoom;
+	bool m_videoVoteOffered = false;
 	QTimer *m_videoPlaybackTimer = nullptr;
 	QStringList m_videoAttachedSceneNames;
 	QString m_currentVideoTitle;

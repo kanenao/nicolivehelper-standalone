@@ -352,6 +352,10 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
     }
     broadcastText(p, QRect(36, 966, 1848, 44), QStringLiteral("取得状況：%1").arg(state.serviceStatus.isEmpty() ? QStringLiteral("未取得") : state.serviceStatus), 24, ink);
     broadcastText(p, QRect(36, 1010, 1848, 46), QStringLiteral("気象庁公開フィード・設定済みRSS・独自ランキング｜掲載情報は緊急地震速報の代替ではありません。"), 23, ink);
+    if (state.earthquake.level == 0 && !state.videoVote.isEmpty()) {
+        p.fillRect(QRect(32, 878, 1856, 74), QColor("#234f79"));
+        broadcastText(p, QRect(48, 878, 1822, 74), state.videoVote, 31, white, true);
+    }
     p.end();
     return image;
 }
@@ -519,6 +523,7 @@ QString tickerMessage(const LiveInfoSnapshot &state, bool includeComments)
 	QStringList items;
 	if (state.earthquake.level > 0)
 		return QStringLiteral("【地震情報｜気象庁】%1%2").arg(state.earthquake.text(), state.earthquakeFeedHealthy ? QString() : QStringLiteral("（更新確認できず）"));
+	if (!state.videoVote.isEmpty()) return state.videoVote;
 	for (const QString &item : state.alerts) {
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【気象庁速報】%1").arg(item));
@@ -614,6 +619,7 @@ void tickerTick(void *opaque, float seconds)
 
 	const auto state = liveInfoState().snapshot();
 	QMutexLocker lock(&data->mutex);
+	const bool fixedVote = state.earthquake.level == 0 && !state.videoVote.isEmpty();
 	const QString nextText = tickerMessage(state, data->includeComments);
 	if (nextText != data->text) {
 		data->text = nextText;
@@ -637,7 +643,7 @@ void tickerTick(void *opaque, float seconds)
 	painter.drawRoundedRect(QRect(18, 18, 190, 76), 9, 9);
 	painter.setPen(Qt::white);
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 25, QFont::Bold));
-	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, QStringLiteral("情報更新"));
+	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, fixedVote ? QStringLiteral("視聴者投票") : QStringLiteral("情報更新"));
 
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 27, QFont::DemiBold));
 	const QFontMetrics metrics(painter.font());
@@ -647,8 +653,11 @@ void tickerTick(void *opaque, float seconds)
 	painter.save();
 	painter.setClipRect(QRect(220, 0, 1400, kTickerHeight));
 	painter.setPen(QColor(QStringLiteral("#ffffff")));
-	painter.drawText(QRect(static_cast<int>(data->offset), 12, textWidth + 20, 88),
-			 Qt::AlignVCenter | Qt::AlignLeft, data->text);
+	if (fixedVote)
+        broadcastText(painter, QRect(230, 8, 1380, 96), data->text, 34, QColor(Qt::white), true);
+    else
+        painter.drawText(QRect(static_cast<int>(data->offset), 12, textWidth + 20, 88),
+                         Qt::AlignVCenter | Qt::AlignLeft, data->text);
 	painter.restore();
 
 	const QDateTime now = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60);
