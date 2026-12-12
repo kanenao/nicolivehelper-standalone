@@ -15,7 +15,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network)
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
@@ -24,6 +24,7 @@ target_link_libraries(
     OBS::obs-frontend-api
     Qt6::Core
     Qt6::Widgets
+    Qt6::Network
 )
 
 target_sources(
@@ -32,6 +33,8 @@ target_sources(
     src/plugin-main.cpp
     src/info-dock.cpp
     src/info-dock.hpp
+    src/info-data-service.cpp
+    src/info-data-service.hpp
 )
 
 set_target_properties(
@@ -47,3 +50,22 @@ set_target_properties_plugin(
   PROPERTIES
     OUTPUT_NAME ${_name}
 )
+
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(
+    info-data-parser-test
+    tests/info-data-parser-test.cpp
+    src/info-data-service.cpp
+    src/info-data-service.hpp
+  )
+  set_target_properties(info-data-parser-test PROPERTIES AUTOMOC ON)
+  target_link_libraries(
+    info-data-parser-test
+    PRIVATE
+      Qt6::Core
+      Qt6::Network
+  )
+  add_test(NAME info-data-parser-test COMMAND info-data-parser-test)
+endif()
