@@ -5,12 +5,6 @@ on:
     paths:
       - "obs-plugin/**"
       - ".github/workflows/obs-native-plugin-ci.yml"
-  push:
-    branches:
-      - feature/obs-native-plugin
-    paths:
-      - "obs-plugin/**"
-      - ".github/workflows/obs-native-plugin-ci.yml"
 
 permissions:
   contents: read
@@ -35,14 +29,6 @@ jobs:
       - name: Build
         working-directory: obs-plugin
         run: cmake --build --preset windows-ci-x64 --config RelWithDebInfo
-
-      - name: Inspect and run parser test executable
-        working-directory: obs-plugin
-        shell: pwsh
-        run: |
-          Get-ChildItem build_x64/RelWithDebInfo -Filter "Qt*.dll" | Select-Object -ExpandProperty Name
-          & .\\build_x64\\RelWithDebInfo\\info-data-parser-test.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run parser tests
         working-directory: obs-plugin
