@@ -1,24 +1,51 @@
 #include "info-dock.hpp"
 
+#include "info-data-service.hpp"
+
 #include <QDateTime>
 #include <QFrame>
+#include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
-#include <QTimer>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
+
+namespace {
+QLabel *makeSectionLabel(const QString &text, QWidget *parent)
+{
+	auto *label = new QLabel(text, parent);
+	label->setWordWrap(true);
+	label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	return label;
+}
+
+QGroupBox *makeSection(const QString &title, QWidget *parent, QVBoxLayout **layoutOut)
+{
+	auto *group = new QGroupBox(title, parent);
+	auto *layout = new QVBoxLayout(group);
+	layout->setContentsMargins(10, 12, 10, 10);
+	layout->setSpacing(6);
+	*layoutOut = layout;
+	return group;
+}
+} // namespace
 
 KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 {
-	setMinimumWidth(320);
+	setMinimumWidth(360);
 	setWindowTitle(QStringLiteral("KANACHIN LIVE INFO"));
 
 	auto *root = new QVBoxLayout(this);
-	root->setContentsMargins(16, 16, 16, 16);
-	root->setSpacing(12);
+	root->setContentsMargins(12, 12, 12, 12);
+	root->setSpacing(9);
 
 	auto *title = new QLabel(QStringLiteral("KANACHIN LIVE INFO"), this);
 	title->setStyleSheet(
-		"font-size: 20px; font-weight: 800; color: #1677c8; padding-bottom: 4px;");
+		"font-size: 20px; font-weight: 800; color: #1677c8; padding-bottom: 2px;");
 	root->addWidget(title);
 
 	auto *subtitle = new QLabel(
@@ -49,28 +76,58 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	statusLayout->addWidget(m_clockLabel);
 	root->addWidget(statusFrame);
 
-	auto *nextTitle = new QLabel(QStringLiteral("開発ロードマップ"), this);
-	nextTitle->setStyleSheet("font-size: 14px; font-weight: 700;");
-	root->addWidget(nextTitle);
+	auto *settingsBox = new QGroupBox(QStringLiteral("情報取得設定"), this);
+	auto *settingsLayout = new QVBoxLayout(settingsBox);
+	auto *areaCaption = new QLabel(QStringLiteral("気象庁 地域コード（6桁）"), settingsBox);
+	m_areaCodeEdit = new QLineEdit(QStringLiteral("270000"), settingsBox);
+	m_areaCodeEdit->setMaxLength(6);
+	m_areaCodeEdit->setPlaceholderText(QStringLiteral("例：270000"));
+	auto *feedCaption = new QLabel(QStringLiteral("ニュースRSS（HTTPS）"), settingsBox);
+	m_newsFeedEdit = new QLineEdit(
+		QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml"), settingsBox);
+	m_newsFeedEdit->setPlaceholderText(QStringLiteral("https://..."));
+	auto *applyButton = new QPushButton(QStringLiteral("設定を保存"), settingsBox);
+	settingsLayout->addWidget(areaCaption);
+	settingsLayout->addWidget(m_areaCodeEdit);
+	settingsLayout->addWidget(feedCaption);
+	settingsLayout->addWidget(m_newsFeedEdit);
+	settingsLayout->addWidget(applyButton);
+	root->addWidget(settingsBox);
 
-	const QStringList roadmap = {
-		QStringLiteral("・ニコニコ生放送の映像ミラー"),
-		QStringLiteral("・リアルタイムコメント表示"),
-		QStringLiteral("・天気／ニュース／地震・気象速報"),
-		QStringLiteral("・ニコニコ／Kick配信者情報とAIニュース"),
-		QStringLiteral("・24時間自動番組進行と障害復旧"),
-	};
+	auto *controlRow = new QHBoxLayout();
+	m_startButton = new QPushButton(QStringLiteral("情報取得を開始"), this);
+	m_stopButton = new QPushButton(QStringLiteral("停止"), this);
+	m_stopButton->setEnabled(false);
+	controlRow->addWidget(m_startButton);
+	controlRow->addWidget(m_stopButton);
+	root->addLayout(controlRow);
 
-	for (const QString &item : roadmap) {
-		auto *label = new QLabel(item, this);
-		label->setWordWrap(true);
-		label->setStyleSheet("font-size: 12px; padding: 3px 0;");
-		root->addWidget(label);
-	}
+	m_serviceStatusLabel = makeSectionLabel(QStringLiteral("状態：停止中"), this);
+	m_serviceStatusLabel->setStyleSheet("font-size: 11px; color: #738397;");
+	root->addWidget(m_serviceStatusLabel);
+
+	QVBoxLayout *weatherLayout = nullptr;
+	auto *weatherBox = makeSection(QStringLiteral("天気予報｜気象庁"), this, &weatherLayout);
+	m_weatherLabel = makeSectionLabel(QStringLiteral("未取得"), weatherBox);
+	weatherLayout->addWidget(m_weatherLabel);
+	root->addWidget(weatherBox);
+
+	QVBoxLayout *alertsLayout = nullptr;
+	auto *alertsBox = makeSection(QStringLiteral("地震・気象速報｜気象庁"), this, &alertsLayout);
+	m_alertsLabel = makeSectionLabel(QStringLiteral("未取得"), alertsBox);
+	alertsLayout->addWidget(m_alertsLabel);
+	root->addWidget(alertsBox);
+
+	QVBoxLayout *newsLayout = nullptr;
+	auto *newsBox = makeSection(QStringLiteral("ニュース速報｜RSS"), this, &newsLayout);
+	m_newsLabel = makeSectionLabel(QStringLiteral("未取得"), newsBox);
+	newsLayout->addWidget(m_newsLabel);
+	root->addWidget(newsBox);
 
 	auto *notice = new QLabel(
-		QStringLiteral("現在はネイティブプラグインの基盤段階です。"
-			       "データ取得・映像・コメントソースは次の開発工程で実装します。"),
+		QStringLiteral("この段階では情報データの取得・表示を実装しています。"
+			       "OBSの番組ソースへの自動出力、24時間ローテーション、"
+			       "映像ミラー、コメント表示は次の工程で追加します。"),
 		this);
 	notice->setWordWrap(true);
 	notice->setStyleSheet(
@@ -79,14 +136,75 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	root->addWidget(notice);
 	root->addStretch(1);
 
-	auto *timer = new QTimer(this);
-	connect(timer, &QTimer::timeout, this, [this]() {
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	m_areaCodeEdit->setText(settings.value(QStringLiteral("weather/areaCode"),
+					       QStringLiteral("270000")).toString());
+	m_newsFeedEdit->setText(settings.value(
+		QStringLiteral("news/rssUrl"),
+		QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml")).toString());
+
+	m_dataService = new InfoDataService(this);
+	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text());
+
+	connect(applyButton, &QPushButton::clicked, this, [this]() {
+		applySettings();
+	});
+	connect(m_startButton, &QPushButton::clicked, this, [this]() {
+		applySettings();
+		m_dataService->start();
+		m_startButton->setEnabled(false);
+		m_stopButton->setEnabled(true);
+	});
+	connect(m_stopButton, &QPushButton::clicked, this, [this]() {
+		m_dataService->stop();
+		m_startButton->setEnabled(true);
+		m_stopButton->setEnabled(false);
+	});
+
+	connect(m_dataService, &InfoDataService::weatherChanged, this,
+		[this](const QString &text) { m_weatherLabel->setText(text); });
+	connect(m_dataService, &InfoDataService::newsChanged, this,
+		[this](const QStringList &items) {
+			m_newsLabel->setText(items.isEmpty()
+				? QStringLiteral("現在表示できるニュースはありません")
+				: items.join(QStringLiteral("\n")));
+		});
+	connect(m_dataService, &InfoDataService::alertsChanged, this,
+		[this](const QStringList &items) {
+			m_alertsLabel->setText(items.isEmpty()
+				? QStringLiteral("現在、対象となる速報はありません（取得済み）")
+				: items.join(QStringLiteral("\n")));
+		});
+	connect(m_dataService, &InfoDataService::serviceStatusChanged, this,
+		[this](const QString &text) {
+			m_serviceStatusLabel->setText(QStringLiteral("状態：%1").arg(text));
+		});
+
+	auto *clockTimer = new QTimer(this);
+	connect(clockTimer, &QTimer::timeout, this, [this]() {
 		m_clockLabel->setText(
 			QDateTime::currentDateTime().toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
 	});
-	timer->start(1000);
+	clockTimer->start(1000);
 	m_clockLabel->setText(
 		QDateTime::currentDateTime().toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
+}
+
+void KanachinInfoDock::applySettings()
+{
+	const QString areaCode = m_areaCodeEdit->text().trimmed();
+	const QString feedUrl = m_newsFeedEdit->text().trimmed();
+	m_dataService->configure(areaCode, feedUrl);
+
+	m_areaCodeEdit->setText(m_dataService->areaCode());
+	m_newsFeedEdit->setText(m_dataService->newsFeedUrl());
+
+	QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+	settings.setValue(QStringLiteral("weather/areaCode"), m_dataService->areaCode());
+	settings.setValue(QStringLiteral("news/rssUrl"), m_dataService->newsFeedUrl());
+	settings.sync();
+
+	m_serviceStatusLabel->setText(QStringLiteral("状態：設定を保存しました"));
 }
 
 void KanachinInfoDock::setStreamingState(bool streaming)
