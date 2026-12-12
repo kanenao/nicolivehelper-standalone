@@ -63,6 +63,8 @@ if(BUILD_TESTING)
     tests/info-data-parser-test.cpp
     src/info-data-service.cpp
     src/info-data-service.hpp
+    src/live-info-state.cpp
+    src/live-info-state.hpp
   )
   set_target_properties(info-data-parser-test PROPERTIES AUTOMOC ON)
   target_link_libraries(
