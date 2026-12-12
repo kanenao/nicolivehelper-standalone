@@ -15,6 +15,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QRandomGenerator>
+#include <graphics/vec2.h>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -1012,6 +1013,49 @@ void KanachinInfoDock::cancelVideoVote()
     if (m_videoVoteLabel) m_videoVoteLabel->setText(QStringLiteral("アンケート待機中"));
 }
 
+bool KanachinInfoDock::ensureVideoVoteOverlay()
+{
+    obs_source_t *sceneSource = obs_frontend_get_current_scene();
+    if (!sceneSource) return false;
+    obs_scene_t *scene = obs_scene_from_source(sceneSource);
+    obs_video_info video{};
+    if (!scene || !obs_get_video_info(&video) || !video.base_width || !video.base_height
+        || !m_videoRequestSource || !obs_scene_find_source(scene, obs_source_get_name(m_videoRequestSource))) {
+        obs_source_release(sceneSource);
+        return false;
+    }
+    const char *name = "KANACHIN TV - Viewer Vote";
+    obs_sceneitem_t *item = obs_scene_find_source(scene, name);
+    if (item) {
+        obs_source_t *source = obs_sceneitem_get_source(item);
+        const bool usable = source && QString::fromUtf8(obs_source_get_id(source)) == QStringLiteral("kanachin_tv_video_vote") && obs_sceneitem_visible(item);
+        obs_source_release(sceneSource);
+        return usable;
+    }
+    obs_source_t *source = obs_get_source_by_name(name);
+    if (!source) source = obs_source_create("kanachin_tv_video_vote", name, nullptr, nullptr);
+    if (!source || QString::fromUtf8(obs_source_get_id(source)) != QStringLiteral("kanachin_tv_video_vote")) {
+        if (source) obs_source_release(source);
+        obs_source_release(sceneSource);
+        return false;
+    }
+    item = obs_scene_add(scene, source);
+    if (item) {
+        const float scale = static_cast<float>(video.base_width) / 1920.0f;
+        vec2 position, size;
+        vec2_set(&position, 0.0f, qMax(0.0f, static_cast<float>(video.base_height) - 112.0f * scale));
+        vec2_set(&size, scale, scale);
+        obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+        obs_sceneitem_set_scale(item, &size);
+        obs_sceneitem_set_pos(item, &position);
+        obs_sceneitem_set_order(item, OBS_ORDER_MOVE_TOP);
+    }
+    const bool attached = item != nullptr;
+    obs_source_release(source);
+    obs_source_release(sceneSource);
+    return attached;
+}
+
 void KanachinInfoDock::updateVideoVote()
 {
     const auto snapshot = liveInfoState().snapshot();
@@ -1033,10 +1077,15 @@ void KanachinInfoDock::updateVideoVote()
             return;
         }
         m_videoVoteOffered = true;
+        if (!ensureVideoVoteOverlay()) {
+            m_videoVoteLabel->setText(QStringLiteral("アンケート表示ソースを設置できないため投票を中止しました"));
+            return;
+        }
         m_voteRoom = m_nicoClient->liveId();
         m_videoVote.begin(QString::number(QRandomGenerator::global()->bounded(100000, 1000000)), now);
     }
     if (!m_videoVote.active()) return;
+    if (!ensureVideoVoteOverlay()) { cancelVideoVote(); return; }
     const auto result = m_videoVote.result(now);
     if (result != VideoVote::Pending) {
         const int yes = m_videoVote.yes(), no = m_videoVote.no();
@@ -1048,6 +1097,12 @@ void KanachinInfoDock::updateVideoVote()
         } else {
             m_videoVoteLabel->setText(QStringLiteral("投票終了：視聴継続（継続 %1／次へ %2）").arg(yes).arg(no));
         }
+        const int total = yes + no;
+        const int percent = total > 0 ? static_cast<int>(100.0 * yes / total + 0.5) : 0;
+        const QString outcome = result == VideoVote::Skip ? QStringLiteral("次の動画へ") : QStringLiteral("視聴継続");
+        const QString counts = total > 0 ? QStringLiteral("継続 %1%（%2票）｜次へ %3%（%4票）").arg(percent).arg(yes).arg(100-percent).arg(no)
+            : QStringLiteral("投票なし");
+        liveInfoState().setVideoVote(QStringLiteral("投票結果｜%1｜%2").arg(outcome, counts), QDateTime::currentMSecsSinceEpoch() + 5000);
         return;
     }
     const QString label = QStringLiteral("このまま見る？｜1 %1 継続 %2票｜2 %1 次へ %3票｜残り %4秒")

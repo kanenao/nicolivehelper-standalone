@@ -46,6 +46,7 @@ private:
 	void updateVideoPlayback();
 	void updateVideoVote();
 	void cancelVideoVote();
+	bool ensureVideoVoteOverlay();
 	bool attachVideoRequestSource(const VideoRequest &request);
 	void clearVideoRequestSource();
 	void refreshSceneChoices();

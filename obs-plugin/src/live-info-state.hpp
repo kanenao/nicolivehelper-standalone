@@ -68,6 +68,7 @@ struct LiveInfoSnapshot {
 	qint64 officialGiftsExpiresAt = 0;
 	QStringList comments;
 	QString videoVote;
+	qint64 videoVoteExpiresAt = 0;
 	bool streaming = false;
 };
 
@@ -82,7 +83,7 @@ public:
 	void setKickRanking(const QStringList &value);
 	void setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items = {}, qint64 expiresAt = 0, const QList<ReviewedArticle> &articles = {});
 	void setOfficialGifts(const QList<OfficialGiftStanding> &items, qint64 expiresAt = 0);
-	void setVideoVote(const QString &value);
+	void setVideoVote(const QString &value, qint64 expiresAt = 0);
 	void setComments(const QStringList &value);
 	void setServiceStatus(const QString &value);
 	void setStreaming(bool value);

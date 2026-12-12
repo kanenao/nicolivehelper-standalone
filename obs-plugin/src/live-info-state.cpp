@@ -68,10 +68,11 @@ void LiveInfoState::setOfficialGifts(const QList<OfficialGiftStanding> &items, q
     m_state.officialGiftsExpiresAt = expiresAt;
 }
 
-void LiveInfoState::setVideoVote(const QString &value)
+void LiveInfoState::setVideoVote(const QString &value, qint64 expiresAt)
 {
     QMutexLocker lock(&m_mutex);
     m_state.videoVote = value;
+	m_state.videoVoteExpiresAt = expiresAt;
 }
 
 void LiveInfoState::setComments(const QStringList &value)
@@ -104,6 +105,7 @@ LiveInfoSnapshot LiveInfoState::snapshot() const
 	if (result.officialGiftsExpiresAt <= QDateTime::currentMSecsSinceEpoch())
 		result.officialGifts.clear();
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
+	if (!result.streaming || (result.videoVoteExpiresAt > 0 && result.videoVoteExpiresAt <= now)) result.videoVote.clear();
     const qint64 duration = result.earthquake.severe() ? 15 * 60 * 1000 : 5 * 60 * 1000;
     if (result.earthquake.reportedAt <= 0 || now < result.earthquake.reportedAt ||
         now - result.earthquake.reportedAt >= duration)

@@ -515,6 +515,7 @@ struct InfoTickerSource {
 	double offset = static_cast<double>(kTickerWidth);
 	float speed = 120.0f;
 	bool includeComments = false;
+	bool voteOnly = false;
 	bool dirty = true;
 };
 
@@ -560,6 +561,14 @@ void *tickerCreate(obs_data_t *settings, obs_source_t *)
 		data->speed = static_cast<float>(std::clamp(speed, 40.0, 300.0));
 	data->includeComments = obs_data_get_bool(settings, "include_comments");
 	return data;
+}
+
+const char *voteName(void *) { return "KANACHIN TV｜視聴者アンケート"; }
+void *voteCreate(obs_data_t *settings, obs_source_t *source)
+{
+    auto *data = static_cast<InfoTickerSource *>(tickerCreate(settings, source));
+    data->voteOnly = true;
+    return data;
 }
 
 void tickerDestroy(void *opaque)
@@ -618,7 +627,27 @@ void tickerTick(void *opaque, float seconds)
 		return;
 
 	const auto state = liveInfoState().snapshot();
-	QMutexLocker lock(&data->mutex);
+    QMutexLocker lock(&data->mutex);
+    if (data->voteOnly) {
+        const QString vote = state.streaming && state.earthquake.level == 0 ? state.videoVote : QString();
+        if (vote == data->text && !data->image.isNull()) return;
+        data->text = vote;
+        QImage image(kTickerWidth, kTickerHeight, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        if (!vote.isEmpty()) {
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.fillRect(QRect(0, 0, 1920, 112), QColor("#123351"));
+            p.fillRect(QRect(0, 0, 12, 112), QColor("#42a5df"));
+            broadcastText(p, QRect(32, 4, 360, 42), QStringLiteral("KANACHIN TV"), 32, QColor(Qt::white), true);
+            broadcastText(p, QRect(32, 47, 360, 58), QStringLiteral("視聴者アンケート"), 32, QColor(Qt::white), true);
+            p.fillRect(QRect(400, 12, 1496, 88), QColor("#f0f5fa"));
+            broadcastText(p, QRect(422, 12, 1452, 88), vote, 34, QColor("#123351"), true);
+        }
+        data->image = std::move(image);
+        data->dirty = true;
+        return;
+    }
 	const bool fixedVote = state.earthquake.level == 0 && !state.videoVote.isEmpty();
 	const QString nextText = tickerMessage(state, data->includeComments);
 	if (nextText != data->text) {
@@ -740,4 +769,11 @@ void register_info_overlay_source()
 	ticker.video_tick = tickerTick;
 	ticker.video_render = tickerRender;
 	obs_register_source(&ticker);
+
+	obs_source_info vote = ticker;
+	vote.id = "kanachin_tv_video_vote";
+	vote.get_name = voteName;
+	vote.create = voteCreate;
+	vote.get_properties = nullptr;
+	obs_register_source(&vote);
 }
