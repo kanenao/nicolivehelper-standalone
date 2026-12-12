@@ -116,4 +116,14 @@ if(BUILD_TESTING)
   target_link_libraries(nico-protocol-test PRIVATE Qt6::Core)
   target_include_directories(nico-protocol-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   add_test(NAME nico-protocol-test COMMAND nico-protocol-test)
+
+  add_executable(
+    video-request-queue-test
+    tests/video-request-queue-test.cpp
+    src/video-request-queue.cpp
+    src/video-request-queue.hpp
+  )
+  target_link_libraries(video-request-queue-test PRIVATE Qt6::Core Qt6::Network)
+  target_include_directories(video-request-queue-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  add_test(NAME video-request-queue-test COMMAND video-request-queue-test)
 endif()

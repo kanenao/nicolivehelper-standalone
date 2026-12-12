@@ -1,0 +1,75 @@
+#include "video-request-queue.hpp"
+
+#include <QDebug>
+#include <QDir>
+#include <QTemporaryFile>
+
+namespace {
+bool require(bool condition, const char *message)
+{
+	if (!condition)
+		qCritical() << "FAIL:" << message;
+	return condition;
+}
+} // namespace
+
+int main()
+{
+	bool ok = true;
+	VideoRequestQueue queue;
+	QString error;
+	QTemporaryFile localFile(QDir::tempPath() + QStringLiteral("/kanachin-video-XXXXXX.mp4"));
+	ok &= require(localFile.open(), "temporary local video should open");
+	localFile.write("test-video");
+	localFile.flush();
+	const QString localPath = localFile.fileName();
+	localFile.close();
+
+	ok &= require(queue.enqueue(QStringLiteral("ローカル動画"), localPath, &error),
+		      "supported local video should be accepted");
+	ok &= require(queue.size() == 1 && queue.items().first().localFile,
+		      "local video should be marked as local");
+	ok &= require(!queue.enqueue(QStringLiteral("重複"), localPath, &error),
+		      "duplicate video should be rejected");
+
+	const QString remote = QStringLiteral("https://cdn.example.com/request/sample.mp4?token=abc123");
+	ok &= require(queue.enqueue(QStringLiteral("リクエスト動画"), remote, &error),
+		      "direct HTTPS video URL should be accepted");
+	ok &= require(!queue.enqueue(QStringLiteral("HTTP"), QStringLiteral("http://cdn.example.com/sample.mp4"), &error),
+		      "plain HTTP must be rejected");
+	ok &= require(!queue.enqueue(QStringLiteral("動画ページ"), QStringLiteral("https://www.youtube.com/watch?v=abc"), &error),
+		      "platform watch page must be rejected until a resolver is configured");
+	ok &= require(!queue.enqueue(QStringLiteral("ローカルIP"), QStringLiteral("https://127.0.0.1/sample.mp4"), &error),
+		      "literal IP address must be rejected");
+	ok &= require(!queue.enqueue(QStringLiteral("ローカルホスト"), QStringLiteral("https://media.local/sample.mp4"), &error),
+		      "local network hostname must be rejected");
+	ok &= require(!queue.enqueue(QString(81, QChar('a')), QStringLiteral("https://cdn.example.com/long.mp4"), &error),
+		      "titles longer than 80 characters must be rejected");
+
+	ok &= require(queue.move(1, 0), "queue item should move");
+	ok &= require(queue.items().first().title == QStringLiteral("リクエスト動画"),
+		      "moved item should become first");
+	VideoRequest current;
+	ok &= require(queue.takeNext(&current) && current.title == QStringLiteral("リクエスト動画"),
+		      "next request should be dequeued in order");
+	ok &= require(queue.removeAt(0) && queue.isEmpty(),
+		      "remove should leave an empty queue");
+	ok &= require(!queue.removeAt(0) && !queue.move(0, 1),
+		      "invalid queue indexes should be rejected");
+
+	for (int index = 0; index < VideoRequestQueue::MaxRequests; ++index) {
+		const QString url = QStringLiteral("https://cdn.example.com/clip-%1.mp4").arg(index);
+		ok &= require(queue.enqueue(QStringLiteral("clip %1").arg(index), url, &error),
+			      "queue should accept requests up to its configured limit");
+	}
+	ok &= require(!queue.enqueue(QStringLiteral("overflow"),
+				      QStringLiteral("https://cdn.example.com/overflow.mp4"), &error),
+		      "queue limit should reject the 101st request");
+	queue.clear();
+	ok &= require(queue.isEmpty(), "clear should empty the queue");
+
+	if (!ok)
+		return 1;
+	qInfo() << "PASS: video request validation, queue ordering, persistence-safe entries and limits";
+	return 0;
+}
