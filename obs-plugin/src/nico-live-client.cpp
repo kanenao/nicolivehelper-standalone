@@ -110,6 +110,8 @@ NicoLiveClient::NicoLiveClient(QObject *parent) : QObject(parent)
 			QJsonDocument(start).toJson(QJsonDocument::Compact)));
 		setStatus(QStringLiteral("ニコニコ視聴セッションに接続しました。映像・コメントを待機中"));
 	});
+	connect(m_watchSocket, &NicoWatchSocket::errorOccurred, this,
+		[this](const QString &error) { setStatus(QStringLiteral("WebSocket：%1").arg(error)); });
 	connect(m_watchSocket, &NicoWatchSocket::textMessageReceived, this,
 		[this](const QString &message) { handleWatchMessage(message); });
 	connect(m_watchSocket, &NicoWatchSocket::disconnected, this, [this]() {
@@ -292,8 +294,10 @@ void NicoLiveClient::openWatchSocket(const QString &url)
 {
 	if (m_manualStop || !isAllowedWatchSocket(url))
 		return;
-	if (!m_watchSocket->isUnconnected())
+	if (!m_watchSocket->isUnconnected()) {
+		m_ignoreNextDisconnect = true;
 		m_watchSocket->abort();
+	}
 	m_watchSocket->open(QUrl(url));
 	setStatus(QStringLiteral("%1 の視聴セッションに接続中").arg(m_liveId));
 }
@@ -369,7 +373,7 @@ void NicoLiveClient::startMessageStream(const QString &uri)
 void NicoLiveClient::openMessageStream()
 {
 	if (m_manualStop || m_messageServerUri.isEmpty()
-	    || m_watchSocket->state() != QAbstractSocket::ConnectedState || m_messageReply)
+	    || !m_watchSocket->isConnected() || m_messageReply)
 		return;
 	QUrl url(m_messageServerUri);
 	QUrlQuery query(url);

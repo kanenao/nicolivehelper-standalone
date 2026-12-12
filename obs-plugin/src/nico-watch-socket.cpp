@@ -7,7 +7,6 @@
 #include <QTimer>
 #include <QUuid>
 
-#include <limits>
 
 namespace {
 constexpr qsizetype kMaxHandshakeBytes = 16 * 1024;
@@ -114,13 +113,17 @@ void NicoWatchSocket::sendHandshake()
 	if (target.isEmpty())
 		target = "/";
 	const QByteArray query = m_url.query(QUrl::FullyEncoded).toUtf8();
-	if (!query.isEmpty())
-		target += '?' + query;
+	if (!query.isEmpty()) {
+		target.append('?');
+		target += query;
+	}
 
 	QByteArray host = m_url.host().toUtf8();
 	const int port = m_url.port(443);
-	if (port != 443)
-		host += ':' + QByteArray::number(port);
+	if (port != 443) {
+		host.append(':');
+		host += QByteArray::number(port);
+	}
 
 	QByteArray request;
 	request += "GET " + target + " HTTP/1.1\r\n";
@@ -155,7 +158,7 @@ void NicoWatchSocket::processHandshake()
 	const QByteArray headers = m_buffer.left(end);
 	m_buffer.remove(0, end + 4);
 	const QList<QByteArray> lines = headers.split('\n');
-	if (lines.isEmpty() || !lines.first().trimmed().contains(" 101 ")) {
+	if (lines.isEmpty() || !lines.first().trimmed().startsWith("HTTP/1.1 101")) {
 		fail(QStringLiteral("WebSocket Upgradeが拒否されました"));
 		return;
 	}
