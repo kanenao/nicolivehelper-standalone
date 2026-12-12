@@ -47,7 +47,7 @@ function tagValue(block, tag) {
 }
 
 function attributeValue(block, attribute) {
-  const match = new RegExp('\\b' + attribute + '=["\\']([^"\\']+)["\\']', 'i').exec(block);
+  const match = new RegExp("\\b" + attribute + "=[\"']([^\"']+)[\"']", "i").exec(block);
   return match ? decodeXml(match[1]) : '';
 }
 
