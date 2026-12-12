@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <functional>
+#include "live-info-state.hpp"
 
 class QUrl;
 
@@ -28,7 +29,7 @@ public:
 	static QStringList parseRssPayload(const QByteArray &payload, int limit = 5);
 	static QStringList parseJmaAtomPayload(const QByteArray &payload, int limit = 10);
 	static QStringList parseRankingPayload(const QByteArray &payload, const QString &platform, int limit = 10);
-	static QStringList parseReviewedAiPayload(const QByteArray &payload);
+	static QStringList parseReviewedAiPayload(const QByteArray &payload, QList<ReviewedAiItem> *items = nullptr, qint64 *expiresAt = nullptr);
 
 signals:
 	void weatherChanged(const QString &text);
@@ -49,6 +50,7 @@ private:
 	void refreshAlerts();
 	void refreshRankings();
 	void refreshReviewedAi();
+	void clearReviewedAi();
 	void setStatus(const QString &text);
 
 	QNetworkAccessManager m_network;
@@ -57,6 +59,8 @@ private:
 	QTimer m_alertTimer;
 	QTimer m_rankingTimer;
 	QTimer m_reviewedAiTimer;
+	QTimer m_reviewedAiExpiryTimer;
+	quint64 m_reviewedAiGeneration = 0;
 	QString m_areaCode = QStringLiteral("270000");
 	QString m_newsFeedUrl = QStringLiteral("https://www.nhk.or.jp/rss/news/cat0.xml");
 	QString m_rankingApiBaseUrl = QStringLiteral("https://kanachin-app-collection.kanenao0224.workers.dev");

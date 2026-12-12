@@ -1,6 +1,7 @@
 #include "live-info-state.hpp"
 
 #include <QMutexLocker>
+#include <QDateTime>
 
 void LiveInfoState::setWeather(const QString &value)
 {
@@ -32,10 +33,12 @@ void LiveInfoState::setKickRanking(const QStringList &value)
 	m_state.kickRanking = value;
 }
 
-void LiveInfoState::setReviewedAi(const QStringList &value)
+void LiveInfoState::setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items, qint64 expiresAt)
 {
 	QMutexLocker lock(&m_mutex);
 	m_state.reviewedAi = value;
+	m_state.reviewedAiItems = items;
+	m_state.reviewedAiExpiresAt = expiresAt;
 }
 
 void LiveInfoState::setComments(const QStringList &value)
@@ -59,7 +62,12 @@ void LiveInfoState::setStreaming(bool value)
 LiveInfoSnapshot LiveInfoState::snapshot() const
 {
 	QMutexLocker lock(&m_mutex);
-	return m_state;
+	auto result = m_state;
+	if (result.reviewedAiExpiresAt <= QDateTime::currentMSecsSinceEpoch()) {
+		result.reviewedAi.clear();
+		result.reviewedAiItems.clear();
+	}
+	return result;
 }
 
 LiveInfoState &liveInfoState()

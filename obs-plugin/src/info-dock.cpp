@@ -350,7 +350,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	root->addWidget(kickRankingBox);
 
 	QVBoxLayout *aiReviewLayout = nullptr;
-	auto *aiReviewBox = makeSection(QStringLiteral("AI番組レビュー｜人間確認済み"), this, &aiReviewLayout);
+	auto *aiReviewBox = makeSection(QStringLiteral("AI配信情報｜人間確認済みレビュー"), this, &aiReviewLayout);
 	m_reviewedAiLabel = makeSectionLabel(QStringLiteral("現在、有効な確認済みAIレビューはありません"), aiReviewBox);
 	aiReviewLayout->addWidget(m_reviewedAiLabel);
 	root->addWidget(aiReviewBox);
@@ -582,7 +582,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 			switch (mode) {
 			case BroadcastProgram::News: return QStringLiteral("ニュース");
 			case BroadcastProgram::Weather: return QStringLiteral("天気予報");
-			case BroadcastProgram::Ranking: return QStringLiteral("配信ランキング");
+			case BroadcastProgram::Ranking: return QStringLiteral("AI配信情報・ランキング");
 			default: return QStringLiteral("気象庁発表・防災情報");
 			}
 		};

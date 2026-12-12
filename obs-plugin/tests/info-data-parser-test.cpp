@@ -138,8 +138,19 @@ int main()
 		{QStringLiteral("expiresAt"), static_cast<double>(now + 80000)},
 		{QStringLiteral("rows"), QJsonArray{aiRow}}
 	};
+	QList<ReviewedAiItem> aiItems;
+	qint64 aiExpiry = 0;
 	const QStringList aiRows = InfoDataService::parseReviewedAiPayload(
-		QJsonDocument(aiDocument).toJson(QJsonDocument::Compact));
+		QJsonDocument(aiDocument).toJson(QJsonDocument::Compact), &aiItems, &aiExpiry);
+	ok &= require(aiItems.size() == 1 && aiItems.first().platform == QStringLiteral("ニコニコ"),
+		      "approved item should be available for structured broadcast");
+	ok &= require(aiExpiry == now + 80000, "public document expiry must bound the broadcast lifetime");
+	LiveInfoState testState;
+	testState.setReviewedAi(aiRows, aiItems, now - 1);
+	ok &= require(testState.snapshot().reviewedAiItems.isEmpty() && testState.snapshot().reviewedAi.isEmpty(),
+		      "expired content must be hidden even if the feed stops updating");
+	testState.setReviewedAi(aiRows, aiItems, aiExpiry);
+	ok &= require(!testState.snapshot().reviewedAiItems.isEmpty(), "unexpired approved items must remain available");
 	ok &= require(aiRows.size() == 2, "reviewed AI feed should include header and approved row");
 	if (aiRows.size() > 1) {
 		ok &= require(aiRows.at(1).contains(QStringLiteral("確認済み番組")),

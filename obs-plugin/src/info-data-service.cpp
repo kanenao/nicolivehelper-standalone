@@ -13,6 +13,7 @@
 #include <QUrl>
 #include <QXmlStreamReader>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -111,6 +112,8 @@ InfoDataService::InfoDataService(QObject *parent)
 	m_alertTimer.setInterval(60 * 1000);
 	m_rankingTimer.setInterval(10 * 1000);
 	m_reviewedAiTimer.setInterval(30 * 1000);
+	m_reviewedAiExpiryTimer.setSingleShot(true);
+	connect(&m_reviewedAiExpiryTimer, &QTimer::timeout, this, &InfoDataService::clearReviewedAi);
 
 	connect(&m_weatherTimer, &QTimer::timeout, this, &InfoDataService::refreshWeather);
 	connect(&m_newsTimer, &QTimer::timeout, this, &InfoDataService::refreshNews);
@@ -149,6 +152,8 @@ void InfoDataService::stop()
 	m_alertTimer.stop();
 	m_rankingTimer.stop();
 	m_reviewedAiTimer.stop();
+	++m_reviewedAiGeneration;
+	clearReviewedAi();
 	setStatus(QStringLiteral("情報取得を停止中"));
 }
 
@@ -172,7 +177,12 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 	    && rankingUrl.password().isEmpty() && rankingUrl.query().isEmpty()
 	    && rankingUrl.fragment().isEmpty()) {
 		rankingUrl.setPath(QString());
-		m_rankingApiBaseUrl = rankingUrl.toString(QUrl::FullyEncoded);
+		const QString nextBase = rankingUrl.toString(QUrl::FullyEncoded);
+		if (nextBase != m_rankingApiBaseUrl) {
+			++m_reviewedAiGeneration;
+			clearReviewedAi();
+			m_rankingApiBaseUrl = nextBase;
+		}
 	}
 
 	if (m_running) {
@@ -427,11 +437,17 @@ QStringList InfoDataService::parseRankingPayload(const QByteArray &payload,
 			break;
 	}
 
+	if (expiry && result.size() > 1)
+		*expiry = effectiveExpiry;
 	return result.size() > 1 ? result : QStringList{};
 }
 
-QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload)
+QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload, QList<ReviewedAiItem> *items, qint64 *expiry)
 {
+	if (items)
+		items->clear();
+	if (expiry)
+		*expiry = 0;
 	QJsonParseError parseError;
 	const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
 	if (parseError.error != QJsonParseError::NoError || !document.isObject())
@@ -454,6 +470,7 @@ QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload)
 	if (rows.isEmpty() || rows.size() > 150)
 		return {};
 
+	qint64 effectiveExpiry = static_cast<qint64>(expiresAt);
 	QStringList result;
 	result.append(QStringLiteral("人間確認済みAIレビュー｜取得 %1")
 			      .arg(QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(generatedAt))
@@ -484,6 +501,12 @@ QStringList InfoDataService::parseReviewedAiPayload(const QByteArray &payload)
 		if (points >= 0 && maxPoints > 0 && points <= maxPoints && maxPoints <= 100)
 			line += QStringLiteral("｜AI評価 %1/%2").arg(points).arg(maxPoints);
 		result.append(line);
+		effectiveExpiry = std::min(effectiveExpiry, static_cast<qint64>(std::min(rowExpiry, expiresAt)));
+		if (items) {
+			items->append({platformName, title, summary,
+				jsonSafeText(row, QStringLiteral("reason"), 180),
+				row.value(QStringLiteral("scope")).toString()});
+		}
 		if (result.size() >= 11)
 			break;
 	}
@@ -538,31 +561,45 @@ void InfoDataService::refreshRankings()
 	}
 }
 
+void InfoDataService::clearReviewedAi()
+{
+	m_reviewedAiExpiryTimer.stop();
+	m_lastReviewedAi.clear();
+	liveInfoState().setReviewedAi({});
+	emit reviewedAiChanged(m_lastReviewedAi);
+}
+
 void InfoDataService::refreshReviewedAi()
 {
 	if (!m_running || m_reviewedAiPending)
 		return;
 
 	m_reviewedAiPending = true;
+	const auto generation = m_reviewedAiGeneration;
 	request(QUrl(m_rankingApiBaseUrl + QStringLiteral("/api/live-ai-reviewed")), kMaxFeedBytes,
-		[this](const QByteArray &payload) {
+		[this, generation](const QByteArray &payload) {
 			m_reviewedAiPending = false;
-			const QJsonDocument document = QJsonDocument::fromJson(payload);
-			const QString status = document.object().value(QStringLiteral("status")).toString();
-			if (status == QStringLiteral("unavailable")) {
-				m_lastReviewedAi.clear();
-				liveInfoState().setReviewedAi(m_lastReviewedAi);
-				emit reviewedAiChanged(m_lastReviewedAi);
+			if (!m_running || generation != m_reviewedAiGeneration)
+				return;
+			QList<ReviewedAiItem> items;
+			qint64 expiresAt = 0;
+			const QStringList rows = parseReviewedAiPayload(payload, &items, &expiresAt);
+			const qint64 remaining = expiresAt - QDateTime::currentMSecsSinceEpoch();
+			if (rows.isEmpty() || remaining <= 0) {
+				clearReviewedAi();
 				return;
 			}
-			const QStringList rows = parseReviewedAiPayload(payload);
 			m_lastReviewedAi = rows;
-			liveInfoState().setReviewedAi(m_lastReviewedAi);
-			emit reviewedAiChanged(m_lastReviewedAi);
+			liveInfoState().setReviewedAi(rows, items, expiresAt);
+			m_reviewedAiExpiryTimer.start(static_cast<int>(qBound<qint64>(1, remaining, 90000)));
+			emit reviewedAiChanged(rows);
 		},
-		[this](const QString &error) {
+		[this, generation](const QString &) {
 			m_reviewedAiPending = false;
-			setStatus(QStringLiteral("AIレビュー更新失敗。前回表示を保持しています: %1").arg(error));
+			if (!m_running || generation != m_reviewedAiGeneration)
+				return;
+			clearReviewedAi();
+			setStatus(QStringLiteral("AI配信情報の取得失敗。確認済み記事の表示を停止しました"));
 		});
 }
 

@@ -163,7 +163,7 @@ QString programLabel(BroadcastProgram::Mode mode)
     switch (mode) {
     case BroadcastProgram::Weather: return QStringLiteral("WEATHER｜天気");
     case BroadcastProgram::News: return QStringLiteral("NEWS｜ニュース");
-    case BroadcastProgram::Ranking: return QStringLiteral("LIVE RANKING｜配信情報");
+    case BroadcastProgram::Ranking: return QStringLiteral("LIVE NEWS｜AI配信情報");
     case BroadcastProgram::Bulletins: return QStringLiteral("防災｜気象庁発表");
     default: return QStringLiteral("総合情報");
     }
@@ -222,8 +222,32 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
         broadcastText(p, QRect(78, 360, 1178, 395), index >= 0 ? state.news.at(index) : QStringLiteral("ニュース取得待ち"), 65, ink, true);
         broadcastText(p, QRect(78, 772, 1178, 55), QStringLiteral("設定済みニュースRSSの見出し・掲載時刻"), 25, blue);
     } else if (mode == Ranking) {
-        drawCard(p, QRect(56, 235, 1222, 292), QStringLiteral("ニコニコ生放送"), blue, displayRows(state.nicoRanking, 4), 4);
-        drawCard(p, QRect(56, 543, 1222, 292), QStringLiteral("Kick"), QColor("#16834a"), displayRows(state.kickRanking, 4), 4);
+        // The current public API contains approved reviews, not the unpublished newspaper/news drafts.
+        const int count = static_cast<int>(state.reviewedAiItems.size());
+        const int index = headlineIndex(seconds, count);
+        const bool hasReview = index >= 0;
+        const bool newspaperPage = (seconds / 12) % 2 != 0;
+        const QColor accent("#315b87");
+        broadcastText(p, QRect(72, 230, 1180, 72),
+                      newspaperPage ? QStringLiteral("AI新聞｜公開済み記事待ち") : QStringLiteral("AIニュース｜公開済み速報待ち"),
+                      40, accent, true);
+        broadcastText(p, QRect(72, 306, 1180, 48),
+                      QStringLiteral("以下は人間確認済みAI番組レビュー（記事・速報とは別）"), 25, ink);
+        if (hasReview) {
+            const auto &item = state.reviewedAiItems.at(index);
+            broadcastText(p, QRect(72, 360, 1180, 128),
+                          QStringLiteral("%1｜%2").arg(item.platform, item.title), 48, ink, true);
+            broadcastText(p, QRect(72, 497, 1180, 208), item.summary, 38, ink);
+            const QString scope = item.scope == QStringLiteral("content-excerpt")
+                ? QStringLiteral("内容の抜粋を含む") : QStringLiteral("分析範囲：メタデータ等／内容未確認");
+            broadcastText(p, QRect(72, 715, 1180, 55), scope, 24, accent);
+            broadcastText(p, QRect(72, 770, 1180, 60),
+                          item.reason.isEmpty() ? QStringLiteral("出典：KANACHIN LIVE AI RANKING") : QStringLiteral("AI評価理由：%1").arg(item.reason), 25, ink);
+        } else {
+            broadcastText(p, QRect(72, 360, 1180, 85), QStringLiteral("確認済みAI情報は現在取得できません"), 40, ink, true);
+            drawCard(p, QRect(56, 455, 1222, 182), QStringLiteral("ニコニコ生放送"), blue, displayRows(state.nicoRanking, 2), 2);
+            drawCard(p, QRect(56, 651, 1222, 182), QStringLiteral("Kick"), QColor("#16834a"), displayRows(state.kickRanking, 2), 2);
+        }
     } else {
         drawCard(p, QRect(56, 235, 1222, 594), QStringLiteral("気象庁 公開フィード掲載情報"), blue,
                  state.alerts.isEmpty() ? QStringList{QStringLiteral("表示できる掲載情報はありません。最新の警報等は気象庁で確認してください。")} : state.alerts, 5);
@@ -304,7 +328,7 @@ obs_properties_t *overlayProperties(void *)
 	obs_property_list_add_int(mode, "自動情報放送（天気・ニュース・ランキング）", BroadcastProgram::Auto);
 	obs_property_list_add_int(mode, "天気番組", BroadcastProgram::Weather);
 	obs_property_list_add_int(mode, "ニュース番組", BroadcastProgram::News);
-	obs_property_list_add_int(mode, "配信ランキング番組", BroadcastProgram::Ranking);
+	obs_property_list_add_int(mode, "AI配信情報・ランキング番組", BroadcastProgram::Ranking);
 	obs_property_list_add_int(mode, "防災・気象庁発表", BroadcastProgram::Bulletins);
 	obs_property_list_add_int(mode, "24時間無人放送局（JST・15分編成）", BroadcastProgram::Station);
 	return properties;
