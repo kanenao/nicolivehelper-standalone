@@ -1,7 +1,6 @@
 #include "info-data-service.hpp"
 
 #include <QDebug>
-#include <cstdio>
 
 namespace {
 bool require(bool condition, const char *message)
@@ -14,7 +13,6 @@ bool require(bool condition, const char *message)
 
 int main()
 {
-	std::fprintf(stderr, "Parser test started\\n"); std::fflush(stderr);
 	bool ok = true;
 
 	const QByteArray forecast = R"json(
@@ -43,7 +41,6 @@ int main()
   }
 ]
 )json";
-	std::fprintf(stderr, "Checking JMA forecast parser\\n"); std::fflush(stderr);
 	const QString weather =
 		InfoDataService::parseForecastPayload(forecast, QStringLiteral("270000"));
 	ok &= require(weather.contains(QStringLiteral("大阪府")), "forecast area should match configured code");
@@ -58,9 +55,7 @@ int main()
   <item><title>経済ニュースの見出し</title><pubDate>Sat, 12 Dec 2026 09:00:00 +0900</pubDate></item>
 </channel></rss>
 )xml";
-	std::fprintf(stderr, "Checking RSS parser\\n"); std::fflush(stderr);
 	const QStringList headlines = InfoDataService::parseRssPayload(rss, 5);
-	std::fprintf(stderr, "RSS headline count: %lld\\n", static_cast<long long>(headlines.size())); std::fflush(stderr);
 	ok &= require(headlines.size() == 2, "RSS should return both valid headlines");
 	if (!headlines.isEmpty()) {
 		ok &= require(headlines.first().contains(QStringLiteral("国内ニュースの見出し")),
@@ -76,9 +71,7 @@ int main()
   <entry><id>other-1</id><title>定時の気象情報</title><updated>2026-12-12T09:57:00+09:00</updated></entry>
 </feed>
 )xml";
-	std::fprintf(stderr, "Checking JMA Atom parser\\n"); std::fflush(stderr);
 	const QStringList alerts = InfoDataService::parseJmaAtomPayload(atom, 10);
-	std::fprintf(stderr, "JMA alert count: %lld\\n", static_cast<long long>(alerts.size())); std::fflush(stderr);
 	ok &= require(alerts.size() == 2, "JMA parser should filter to relevant disaster bulletins");
 	if (!alerts.isEmpty()) {
 		ok &= require(alerts.first().contains(QStringLiteral("震度速報")), "earthquake bulletin should be retained");
