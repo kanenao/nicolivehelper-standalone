@@ -49,6 +49,7 @@
     $('btn-refresh-scenes').disabled = !state.connected;
     $('btn-add-video').disabled = !state.connected;
     $('btn-add-comments').disabled = !state.connected;
+    $('btn-info-add-overlay').disabled = !state.connected;
     setText('obs-status', state.connected ? 'OBS接続済み' : '未接続', state.connected ? 'success' : '');
     setOverallStatus(state.connected ? 'OBS接続済み' : 'OBS未接続', state.connected);
   }
@@ -223,6 +224,115 @@
     }
   }
 
+  function settingsFromInfoUi() {
+    return {
+      rankingBaseUrl: $('info-ranking-url').value.trim(),
+      weatherAreaCode: $('info-weather-area').value.trim(),
+      newsRssUrl: $('info-news-rss').value.trim(),
+      displayMode: $('info-display-mode').value,
+      sceneSeconds: Number($('info-scene-seconds').value),
+      autoStart: $('info-auto-start').checked
+    };
+  }
+
+  function setInfoMetricStatus(id, source) {
+    const element = $(id);
+    const labels = { ok: '取得済み', stale: '前回取得・更新待ち', error: '取得失敗', empty: '新着なし', pending: '待機中' };
+    const status = source && source.status || 'pending';
+    element.textContent = labels[status] || status;
+    element.classList.toggle('good', status === 'ok' || status === 'empty');
+    element.classList.toggle('bad', status === 'error');
+  }
+
+  function renderInfoStatus(status) {
+    if (!status) return;
+    $('btn-info-start').disabled = !!status.running;
+    $('btn-info-stop').disabled = !status.running;
+    setInfoMetricStatus('info-weather-status', status.weather);
+    setInfoMetricStatus('info-news-status', status.news);
+    setInfoMetricStatus('info-streamers-status', status.streamers);
+    setInfoMetricStatus('info-ai-status', status.aiNews);
+    setInfoMetricStatus('info-alerts-status', status.alerts);
+    $('info-scene-status').textContent = status.running ? (status.scene || '自動切替中') : '停止中';
+    const parts = [
+      status.running ? '24時間情報放送は稼働中' : '自動放送は停止中',
+      'ニュース ' + (status.news && status.news.count || 0) + '件',
+      'ニコ生 ' + (status.streamers && status.streamers.nico || 0) + '件',
+      'Kick ' + (status.streamers && status.streamers.kick || 0) + '件',
+      '防災情報 ' + (status.alerts && status.alerts.count || 0) + '件'
+    ];
+    if (status.lastError) parts.push('取得状況: ' + status.lastError);
+    setText('info-broadcast-result', parts.join(' ／ '), status.running ? 'success' : '');
+  }
+
+  async function loadInfoSettings() {
+    try {
+      const settings = await api.getInfoBroadcastSettings();
+      $('info-ranking-url').value = settings.rankingBaseUrl || '';
+      $('info-weather-area').value = settings.weatherAreaCode || '270000';
+      $('info-news-rss').value = settings.newsRssUrl || '';
+      $('info-display-mode').value = settings.displayMode || 'full';
+      $('info-scene-seconds').value = String(settings.sceneSeconds || 45);
+      $('info-auto-start').checked = settings.autoStart === true;
+      renderInfoStatus(await api.getInfoBroadcastStatus());
+    } catch (error) {
+      setText('info-broadcast-result', error.message || String(error), 'error');
+    }
+  }
+
+  async function startInfoBroadcast() {
+    $('btn-info-start').disabled = true;
+    setText('info-broadcast-result', '天気・ニュース・配信者・防災情報を取得しています…');
+    try {
+      const status = await api.startInfoBroadcast(settingsFromInfoUi());
+      renderInfoStatus(status);
+    } catch (error) {
+      $('btn-info-start').disabled = false;
+      setText('info-broadcast-result', error.message || String(error), 'error');
+    }
+  }
+
+  async function stopInfoBroadcast() {
+    try {
+      const status = await api.stopInfoBroadcast();
+      renderInfoStatus(status);
+    } catch (error) {
+      setText('info-broadcast-result', error.message || String(error), 'error');
+    }
+  }
+
+  async function refreshInfoBroadcast() {
+    $('btn-info-refresh').disabled = true;
+    setText('info-broadcast-result', '情報を更新しています…');
+    try {
+      await api.updateInfoBroadcastSettings(settingsFromInfoUi());
+      const status = await api.refreshInfoBroadcast();
+      renderInfoStatus(status);
+    } catch (error) {
+      setText('info-broadcast-result', error.message || String(error), 'error');
+    } finally {
+      $('btn-info-refresh').disabled = false;
+    }
+  }
+
+  async function addInfoOverlay() {
+    const sceneName = $('scene-select').value;
+    if (!sceneName) {
+      setText('info-overlay-result', '追加先のOBSシーンを選択してください。', 'error');
+      return;
+    }
+    try {
+      await api.updateInfoBroadcastSettings(settingsFromInfoUi());
+      const result = await api.addInfoBroadcastOverlay({
+        sceneName,
+        sourceName: '24時間情報番組'
+      });
+      setText('info-overlay-result', 'OBS Browser Sourceを追加しました: ' + result.overlayUrl, 'success');
+    } catch (error) {
+      setText('info-overlay-result', error.message || String(error), 'error');
+    }
+  }
+
   async function initialize() {
     document.querySelectorAll('input[name="mirror-mode"]').forEach((input) => {
       input.addEventListener('change', updateModeWarning);
@@ -239,6 +349,17 @@
     $('btn-add-video').addEventListener('click', addVideoSource);
     $('btn-apply-window').addEventListener('click', applyWindow);
     $('btn-add-comments').addEventListener('click', addCommentSource);
+    $('btn-info-start').addEventListener('click', startInfoBroadcast);
+    $('btn-info-stop').addEventListener('click', stopInfoBroadcast);
+    $('btn-info-refresh').addEventListener('click', refreshInfoBroadcast);
+    $('btn-info-add-overlay').addEventListener('click', addInfoOverlay);
+    $('info-auto-start').addEventListener('change', async () => {
+      try {
+        await api.updateInfoBroadcastSettings(settingsFromInfoUi());
+      } catch (error) {
+        setText('info-broadcast-result', error.message || String(error), 'error');
+      }
+    });
     ['font-size', 'speed', 'show-user', 'show-shadow'].forEach((id) => {
       $(id).addEventListener('input', updateOverlayOptions);
       $(id).addEventListener('change', updateOverlayOptions);
@@ -246,6 +367,12 @@
 
     updateModeWarning();
     updateOverlayOptions();
+    await loadInfoSettings();
+    setInterval(async () => {
+      try {
+        renderInfoStatus(await api.getInfoBroadcastStatus());
+      } catch (error) {}
+    }, 5000);
 
     try {
       const status = await api.getObsMirrorStatus();
