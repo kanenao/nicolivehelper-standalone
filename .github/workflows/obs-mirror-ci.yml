@@ -44,4 +44,4 @@ jobs:
 
       - name: Build Windows installer
         working-directory: app
-        run: npm run dist:installer
+        run: npm run dist:installer -- --publish never
