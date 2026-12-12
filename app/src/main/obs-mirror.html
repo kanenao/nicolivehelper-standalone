@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' 'unsafe-inline' file:; script-src 'self' file:; connect-src 'self' ws://127.0.0.1:*;">
+  <title>OBS ニコニコミラーツール</title>
+  <link rel="stylesheet" href="obs-mirror.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">NICO LIVE × OBS STUDIO</div>
+        <h1>OBS ニコニコミラーツール</h1>
+        <p>放送を開いて、映像・音声・コメントをOBSへまとめて追加します。</p>
+      </div>
+      <div id="overall-status" class="status-pill">初期化中</div>
+    </header>
+
+    <main>
+      <section class="panel">
+        <div class="section-heading">
+          <span class="step">01</span>
+          <div>
+            <h2>ミラーする放送</h2>
+            <p>自分の放送、または視聴・ミラーの許可がある番組を指定します。</p>
+          </div>
+        </div>
+
+        <div class="mode-row">
+          <label class="mode-card">
+            <input type="radio" name="mirror-mode" value="other" checked>
+            <span class="mode-title">他の配信をミラー</span>
+            <span class="mode-description">許可された番組をOBSに取り込みます。</span>
+          </label>
+          <label class="mode-card">
+            <input type="radio" name="mirror-mode" value="self">
+            <span class="mode-title">自分の放送をモニター</span>
+            <span class="mode-description">自分の番組を別ウィンドウで確認します。</span>
+          </label>
+        </div>
+
+        <label class="field-label" for="live-url">ニコニコ生放送 URL / 放送ID</label>
+        <div class="input-action">
+          <input id="live-url" type="text" autocomplete="off" placeholder="https://live.nicovideo.jp/watch/lv123456789 または lv123456789">
+          <button id="btn-open-player" class="button primary">接続して番組を開く</button>
+        </div>
+        <div id="mode-warning" class="notice">視聴権限のある番組を指定してください。</div>
+        <div class="player-state">
+          <span class="dot"></span>
+          <span id="player-status">プレイヤー未起動</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <span class="step">02</span>
+          <div>
+            <h2>OBS Studio 接続</h2>
+            <p>OBSのWebSocketサーバーへ接続します。通常はOBS 28以降で利用できます。</p>
+          </div>
+        </div>
+
+        <div class="obs-grid">
+          <div>
+            <label class="field-label" for="obs-host">ホスト</label>
+            <input id="obs-host" type="text" value="127.0.0.1">
+          </div>
+          <div>
+            <label class="field-label" for="obs-port">ポート</label>
+            <input id="obs-port" type="number" value="4455" min="1" max="65535">
+          </div>
+          <div class="wide">
+            <label class="field-label" for="obs-password">WebSocketパスワード</label>
+            <input id="obs-password" type="password" autocomplete="off" placeholder="OBS側で設定したパスワード">
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="btn-obs-connect" class="button primary">OBSに接続</button>
+          <button id="btn-obs-disconnect" class="button secondary" disabled>切断</button>
+          <span id="obs-status" class="inline-status">未接続</span>
+        </div>
+        <div class="notice">
+          OBSの「ツール → WebSocketサーバー設定」でサーバーを有効にしてください。パスワード認証を有効にし、パスワードは他人に共有しないでください。
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <span class="step">03</span>
+          <div>
+            <h2>OBSソースを追加</h2>
+            <p>追加先のシーンを選び、映像・音声・コメントを登録します。</p>
+          </div>
+        </div>
+
+        <label class="field-label" for="scene-select">追加先シーン</label>
+        <div class="input-action">
+          <select id="scene-select" disabled>
+            <option value="">OBS接続後に選択</option>
+          </select>
+          <button id="btn-refresh-scenes" class="button secondary" disabled>シーン更新</button>
+        </div>
+
+        <div class="source-grid">
+          <div class="source-card">
+            <div class="source-icon">▶</div>
+            <h3>映像ソース</h3>
+            <p>ニコニコの視聴プレイヤーをウィンドウキャプチャとして追加します。</p>
+            <label class="field-label" for="video-source-name">ソース名</label>
+            <input id="video-source-name" type="text" value="ニコ生ミラー映像">
+            <label class="check-row"><input id="include-audio" type="checkbox" checked> アプリ音声ソースも追加する</label>
+            <button id="btn-add-video" class="button primary full" disabled>映像・音声ソースを追加</button>
+            <label class="field-label" for="window-select">キャプチャ対象ウィンドウ</label>
+            <select id="window-select" disabled>
+              <option value="">映像ソース追加後に選択</option>
+            </select>
+            <button id="btn-apply-window" class="button secondary full" disabled>選択したウィンドウを適用</button>
+            <div id="video-result" class="result-text"></div>
+          </div>
+
+          <div class="source-card">
+            <div class="source-icon comment-icon">Aa</div>
+            <h3>コメント表示ソース</h3>
+            <p>受信したニコニココメントを透明なレイヤーで映像に重ねます。</p>
+            <label class="field-label" for="comment-source-name">ソース名</label>
+            <input id="comment-source-name" type="text" value="ニコ生コメント">
+            <button id="btn-add-comments" class="button primary full" disabled>コメント表示をOBSに追加</button>
+            <div class="overlay-controls">
+              <label class="field-label" for="font-size">コメント文字サイズ <strong id="font-size-value">34px</strong></label>
+              <input id="font-size" type="range" min="18" max="72" value="34">
+              <label class="field-label" for="speed">流れる速度 <strong id="speed-value">16秒</strong></label>
+              <input id="speed" type="range" min="6" max="40" value="16">
+              <label class="check-row"><input id="show-user" type="checkbox"> 投稿者名も表示する</label>
+              <label class="check-row"><input id="show-shadow" type="checkbox" checked> 文字に縁取りを付ける</label>
+            </div>
+            <div id="comment-result" class="result-text">コメントはメイン画面で接続した番組から受信します。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <span class="step">04</span>
+          <div>
+            <h2>24時間 自動情報放送</h2>
+            <p>天気・ニュース・ニコニコ/Kick配信者情報・地震や気象速報を自動取得し、番組画面を切り替えます。</p>
+          </div>
+        </div>
+
+        <div class="obs-grid">
+          <div class="wide">
+            <label class="field-label" for="info-ranking-url">LIVE配信ランキングサーバー</label>
+            <input id="info-ranking-url" type="text" value="https://kane-nao.tail7d733c.ts.net" placeholder="https://ランキングサーバー">
+          </div>
+          <div>
+            <label class="field-label" for="info-weather-area">天気予報の地域コード</label>
+            <input id="info-weather-area" type="text" value="270000" maxlength="6" inputmode="numeric">
+          </div>
+          <div>
+            <label class="field-label" for="info-scene-seconds">番組切替間隔</label>
+            <select id="info-scene-seconds">
+              <option value="30">30秒</option>
+              <option value="45" selected>45秒</option>
+              <option value="60">1分</option>
+              <option value="90">90秒</option>
+              <option value="120">2分</option>
+            </select>
+          </div>
+          <div class="wide">
+            <label class="field-label" for="info-news-rss">ニュースRSS</label>
+            <input id="info-news-rss" type="text" value="https://www.nhk.or.jp/rss/news/cat0.xml">
+          </div>
+          <div class="wide">
+            <label class="field-label" for="info-display-mode">OBS画面の表示方式</label>
+            <select id="info-display-mode">
+              <option value="full">全画面情報番組（専用シーン向け）</option>
+              <option value="overlay">ミラー映像に重ねる（透過表示）</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="check-row"><input id="info-auto-start" type="checkbox"> Windowsログイン時にアプリを自動起動し、情報放送も開始</label>
+        <div class="button-row">
+          <button id="btn-info-start" class="button primary">24時間自動放送を開始</button>
+          <button id="btn-info-stop" class="button secondary" disabled>停止</button>
+          <button id="btn-info-refresh" class="button secondary">情報を今すぐ更新</button>
+        </div>
+        <div class="button-row">
+          <button id="btn-info-add-overlay" class="button primary" disabled>情報番組をOBSシーンに追加</button>
+          <span id="info-overlay-result" class="inline-status">OBS接続後に追加できます。</span>
+        </div>
+
+        <div class="info-status-grid">
+          <div class="info-status-card"><span>天気予報</span><strong id="info-weather-status">待機中</strong></div>
+          <div class="info-status-card"><span>ニュース</span><strong id="info-news-status">待機中</strong></div>
+          <div class="info-status-card"><span>配信者情報</span><strong id="info-streamers-status">待機中</strong></div>
+          <div class="info-status-card"><span>AIニュース</span><strong id="info-ai-status">待機中</strong></div>
+          <div class="info-status-card"><span>地震・気象速報</span><strong id="info-alerts-status">待機中</strong></div>
+          <div class="info-status-card"><span>番組画面</span><strong id="info-scene-status">待機中</strong></div>
+        </div>
+        <div id="info-broadcast-result" class="result-text">自動放送は停止中です。設定を保存して開始してください。</div>
+        <div class="notice">天気予報の初期地域は大阪（270000）です。地域コードは変更できます。地震・気象速報は気象庁の公開電文を取得し、ニュースは見出し・短い要約・出典を表示します。速報の完全な即時配信やネット障害のない稼働を保証するものではありません。</div>
+      </section>
+
+      <section class="footer-note">
+        <strong>ミラー時の注意</strong>
+        <p>自分の放送を同じ配信シーンへ再取り込みすると、遅延した映像が戻ってループする場合があります。自分の放送はモニター用シーンで確認してください。音声ソースが追加できない環境では、OBSのデスクトップ音声またはアプリ音声キャプチャを設定してください。</p>
+      </section>
+    </main>
+  </div>
+  <script src="obs-mirror.js"></script>
+</body>
+</html>

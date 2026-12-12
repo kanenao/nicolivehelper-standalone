@@ -1,0 +1,49 @@
+name: OBS Nico Mirror CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'app/**'
+      - '.github/workflows/obs-mirror-ci.yml'
+
+concurrency:
+  group: obs-mirror-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Check JavaScript syntax
+        working-directory: app
+        shell: pwsh
+        run: |
+          node --check main.js
+          node --check preload.js
+          node --check src/main/obsMirrorService.js
+          node --check src/main/infoBroadcastService.js
+          node --check src/main/info-overlay.js
+          node --check src/main/obs-mirror.js
+          node --check src/main/obs-overlay.js
+          node --check src/main/main.js
+          node --check src/main/comment.js
+          node --test src/main/obsMirrorService.test.js src/main/infoBroadcastService.test.js
+
+      - name: Build Windows installer
+        working-directory: app
+        run: npm run dist:installer -- --publish never

@@ -4,6 +4,8 @@ const fs = require('fs');
 const url = require('url');
 const WebSocket = require('ws');
 const RemoteServer = require('./remoteServer');
+const ObsMirrorService = require('./src/main/obsMirrorService');
+const InfoBroadcastService = require('./src/main/infoBroadcastService');
 
 // コマンドライン引数 & 環境変数の解析
 const argv = process.argv.slice(2);
@@ -82,6 +84,19 @@ const liveProp = {};
 
 let remoteServer = null;
 let lastKnownState = {};
+let mirrorPlayerWindow = null;
+let mirrorPlayerWindowTitle = '';
+const obsMirrorService = new ObsMirrorService();
+const infoBroadcastService = new InfoBroadcastService({ userDataPath: CONFIG_DIR });
+
+function syncInfoBroadcastAutoStart() {
+  if (process.platform !== 'win32') return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: infoBroadcastService.settings.autoStart === true });
+  } catch (error) {
+    console.warn('[InfoBroadcast] Could not update Windows startup setting:', error.message);
+  }
+}
 
 // メモリ上にキャッシュする Cookie リスト
 let cachedCookies = [];
@@ -664,6 +679,88 @@ function createSubWindow(subUrl, options = {}) {
   subWin.on('closed', () => {
     subWindows.delete(winId);
   });
+}
+
+function normalizeMirrorLiveId(value) {
+  const match = String(value || '').trim().match(/lv\d+/i);
+  if (!match) throw new Error('lvから始まるニコニコ生放送IDまたは視聴URLを入力してください。');
+  return match[0].toLowerCase();
+}
+
+function isAllowedNicoMirrorUrl(value) {
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    return parsed.protocol === 'https:' && (
+      host === 'nicovideo.jp' ||
+      host.endsWith('.nicovideo.jp') ||
+      host === 'niconico.com' ||
+      host.endsWith('.niconico.com')
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+async function openMirrorPlayerWindow(value) {
+  const lvid = normalizeMirrorLiveId(value);
+  const watchUrl = 'https://live.nicovideo.jp/watch/' + lvid;
+  const title = 'NicoLive Mirror - ' + lvid;
+  mirrorPlayerWindowTitle = title;
+
+  if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
+    mirrorPlayerWindow.setTitle(title);
+    await mirrorPlayerWindow.loadURL(watchUrl);
+    mirrorPlayerWindow.show();
+    mirrorPlayerWindow.focus();
+  } else {
+    mirrorPlayerWindow = new BrowserWindow({
+      width: 1280,
+      height: 800,
+      minWidth: 640,
+      minHeight: 360,
+      title,
+      autoHideMenuBar: true,
+      backgroundColor: '#000000',
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        autoplayPolicy: 'no-user-gesture-required'
+      }
+    });
+
+    mirrorPlayerWindow.setMenuBarVisibility(false);
+    mirrorPlayerWindow.webContents.on('page-title-updated', (event) => {
+      event.preventDefault();
+      if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
+        mirrorPlayerWindow.setTitle(mirrorPlayerWindowTitle);
+      }
+    });
+    mirrorPlayerWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+      if (isAllowedNicoMirrorUrl(targetUrl)) {
+        if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
+          mirrorPlayerWindow.loadURL(targetUrl);
+        }
+      } else {
+        shell.openExternal(targetUrl);
+      }
+      return { action: 'deny' };
+    });
+
+    mirrorPlayerWindow.on('closed', () => {
+      mirrorPlayerWindow = null;
+      mirrorPlayerWindowTitle = '';
+      obsMirrorService.setPlayerWindowTitle('');
+    });
+
+    await mirrorPlayerWindow.loadURL(watchUrl);
+    mirrorPlayerWindow.show();
+  }
+
+  obsMirrorService.setPlayerWindowTitle(title);
+  return { success: true, lvid, url: watchUrl, windowTitle: title };
 }
 
 // -------------------------------------------------------------
@@ -1377,6 +1474,56 @@ ipcMain.handle('load-live', async (event, lvid) => {
   createOrFocusMainWindow(idWithLv);
 });
 
+ipcMain.handle('obs-mirror-load-live', async (event, value) => {
+  const lvid = normalizeMirrorLiveId(value);
+  obsMirrorService.clearComments();
+  const info = await fetchLiveInfoDirect(lvid);
+  const mirrorUiWindow = BrowserWindow.fromWebContents(event.sender);
+  createOrFocusMainWindow(lvid);
+  if (mirrorUiWindow && !mirrorUiWindow.isDestroyed()) mirrorUiWindow.focus();
+  return {
+    success: true,
+    lvid,
+    title: info && info.program ? (info.program.title || '') : ''
+  };
+});
+
+ipcMain.handle('obs-mirror-open-player', async (event, value) => {
+  return await openMirrorPlayerWindow(value);
+});
+
+ipcMain.handle('obs-mirror-connect', async (event, options) => {
+  return await obsMirrorService.connectObs(options || {});
+});
+
+ipcMain.handle('obs-mirror-disconnect', () => obsMirrorService.disconnectObs());
+ipcMain.handle('obs-mirror-get-scenes', () => obsMirrorService.getScenes());
+ipcMain.handle('obs-mirror-add-video', (event, options) => obsMirrorService.addPlayerCapture(options || {}));
+ipcMain.handle('obs-mirror-set-player-window', (event, options) => obsMirrorService.setPlayerWindow(options || {}));
+ipcMain.handle('obs-mirror-add-comments', (event, options) => obsMirrorService.addCommentOverlay(options || {}));
+ipcMain.handle('obs-mirror-set-options', (event, options) => obsMirrorService.setOverlayOptions(options || {}));
+ipcMain.handle('obs-mirror-get-status', () => obsMirrorService.getStatus());
+ipcMain.on('obs-mirror-comment', (event, comment) => obsMirrorService.pushComment(comment));
+
+ipcMain.handle('obs-info-get-settings', () => infoBroadcastService.settings);
+ipcMain.handle('obs-info-update-settings', (event, options) => {
+  const settings = infoBroadcastService.updateSettings(options || {});
+  syncInfoBroadcastAutoStart();
+  return settings;
+});
+ipcMain.handle('obs-info-start', async (event, options) => {
+  if (options) infoBroadcastService.updateSettings(options);
+  syncInfoBroadcastAutoStart();
+  return await infoBroadcastService.start();
+});
+ipcMain.handle('obs-info-stop', () => infoBroadcastService.stop());
+ipcMain.handle('obs-info-refresh', () => infoBroadcastService.refreshNow());
+ipcMain.handle('obs-info-status', () => infoBroadcastService.getStatus());
+ipcMain.handle('obs-info-add-overlay', async (event, options) => {
+  const overlayUrl = await infoBroadcastService.startOverlayServer();
+  return await obsMirrorService.addInfoOverlay(Object.assign({}, options || {}, { url: overlayUrl }));
+});
+
 
 
 ipcMain.handle('open-subwindow', (event, { url, width, height, title }) => {
@@ -1486,6 +1633,9 @@ app.on('web-contents-created', (event, contents) => {
   });
 
   contents.on('will-navigate', (event, navigationUrl) => {
+    const isMirrorPlayer = mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed() &&
+      contents.id === mirrorPlayerWindow.webContents.id;
+    if (isMirrorPlayer && isAllowedNicoMirrorUrl(navigationUrl)) return;
     if (navigationUrl.startsWith('http://') || navigationUrl.startsWith('https://')) {
       console.log(`[STSen] Intercepting navigation to external browser: ${navigationUrl}`);
       event.preventDefault();
@@ -1502,6 +1652,7 @@ app.on('browser-window-created', (event, win) => {
 // アプリ起動フロー
 app.whenReady().then(async () => {
   console.log('[STSen] App is ready.');
+  syncInfoBroadcastAutoStart();
 
   setupRequestHeaderInterceptor();
   await restoreSavedCookies();
@@ -1527,6 +1678,12 @@ app.whenReady().then(async () => {
 
   createOrFocusMainWindow(initialLvid);
 
+  if (infoBroadcastService.settings.autoStart) {
+    setTimeout(() => {
+      infoBroadcastService.start().catch(error => console.warn('[InfoBroadcast] Auto-start failed:', error));
+    }, 2500);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createOrFocusMainWindow();
@@ -1538,6 +1695,14 @@ app.on('second-instance', () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
+  }
+});
+
+app.on('before-quit', () => {
+  infoBroadcastService.dispose();
+  obsMirrorService.dispose();
+  if (mirrorPlayerWindow && !mirrorPlayerWindow.isDestroyed()) {
+    try { mirrorPlayerWindow.close(); } catch (e) {}
   }
 });
 
