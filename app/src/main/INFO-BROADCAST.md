@@ -26,7 +26,7 @@ The ranking source tries the configured Tailscale Funnel endpoint first and then
 - Weather area code: 270000 (Osaka; change this in the tool for another forecast area)
 - News RSS: https://www.nhk.or.jp/rss/news/cat0.xml
 - Display mode: full-screen information program; transparent overlay mode is also available.
-- Auto-start: off by default. Enable it in the tool to start the information data scheduler when the desktop app opens.
+- Auto-start: off by default. Enable it in the tool to register the desktop app for Windows login startup and start the information data scheduler when it opens.
 
 ## OBS setup
 
