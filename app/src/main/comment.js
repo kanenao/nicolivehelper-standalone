@@ -214,6 +214,17 @@ var NicoLiveComment = {
             window.RemoteHostBridge.onCommentReceived(comment);
         }
 
+        // OBSミラー用の透明コメントオーバーレイへ受信コメントを転送
+        if (window.stsen && typeof window.stsen.pushObsMirrorComment === 'function') {
+            window.stsen.pushObsMirrorComment({
+                no: comment.no,
+                userName: comment.name || this.getKotehan(comment.user_id) || '',
+                text: comment.text_notag || comment.text || '',
+                date: comment.date,
+                premium: comment.premium
+            });
+        }
+
         // 表示行数に切り詰め
         if( table.rows.length >= Config['comment-dispay-lines'] ){
             table.deleteRow( table.rows.length - 1 );
