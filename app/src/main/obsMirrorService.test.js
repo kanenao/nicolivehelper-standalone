@@ -18,10 +18,6 @@ test('OBS WebSocket v5 authentication and scene retrieval', async (t) => {
 
   const server = new WebSocket.Server({ host: '127.0.0.1', port: 0 });
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-  });
-
   server.on('connection', (socket) => {
     socket.send(JSON.stringify({
       op: 0,
@@ -61,7 +57,10 @@ test('OBS WebSocket v5 authentication and scene retrieval', async (t) => {
   });
 
   const service = new ObsMirrorService();
-  t.after(() => service.dispose());
+  t.after(async () => {
+    service.dispose();
+    await new Promise((resolve) => server.close(resolve));
+  });
 
   const connection = await service.connectObs({
     host: '127.0.0.1',
