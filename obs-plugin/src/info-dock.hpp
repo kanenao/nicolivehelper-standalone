@@ -1,6 +1,7 @@
 #pragma once
 
 #include "program-scheduler.hpp"
+#include "comment-speech-service.hpp"
 #include "video-request-queue.hpp"
 
 #include <obs.h>
@@ -57,6 +58,12 @@ private:
 	obs_source_t *m_nicoMediaSource = nullptr;
 	obs_source_t *m_videoRequestSource = nullptr;
 	VideoRequestQueue m_videoQueue;
+	CommentSpeechService *m_commentSpeech = nullptr;
+	QCheckBox *m_commentSpeechEnabled = nullptr;
+	QSpinBox *m_commentSpeechRate = nullptr;
+	QSpinBox *m_commentSpeechVolume = nullptr;
+	QLineEdit *m_commentSpeechNgWords = nullptr;
+	QLabel *m_commentSpeechStatus = nullptr;
 	QLineEdit *m_videoTitleEdit = nullptr;
 	QLineEdit *m_videoSourceEdit = nullptr;
 	QListWidget *m_videoQueueList = nullptr;

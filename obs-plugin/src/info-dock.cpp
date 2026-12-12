@@ -3,6 +3,7 @@
 #include "info-data-service.hpp"
 #include "live-info-state.hpp"
 #include "nico-live-client.hpp"
+#include "comment-speech-service.hpp"
 #include "video-request-queue.hpp"
 
 #include <obs-frontend-api.h>
@@ -22,6 +23,7 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSpinBox>
 #include <QSettings>
 #include <QStringList>
@@ -156,6 +158,29 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	nicoLayout->addWidget(nicoSecurityNotice);
 	nicoLayout->addWidget(new QLabel(QStringLiteral("最新コメント"), nicoBox));
 	nicoLayout->addWidget(m_nicoCommentsLabel);
+	auto *speechBox = new QGroupBox(QStringLiteral("コメント読み上げ｜日本語音声優先"), nicoBox);
+	auto *speechLayout = new QVBoxLayout(speechBox);
+	m_commentSpeechEnabled = new QCheckBox(QStringLiteral("ニコ生コメントを自動で読み上げる"), speechBox);
+	m_commentSpeechEnabled->setChecked(false);
+	speechLayout->addWidget(m_commentSpeechEnabled);
+	auto *speechRateRow = new QHBoxLayout();
+	m_commentSpeechRate = new QSpinBox(speechBox);
+	m_commentSpeechRate->setRange(-10, 10);
+	m_commentSpeechRate->setValue(0);
+	m_commentSpeechVolume = new QSpinBox(speechBox);
+	m_commentSpeechVolume->setRange(0, 100);
+	m_commentSpeechVolume->setValue(80);
+	speechRateRow->addWidget(new QLabel(QStringLiteral("速度"), speechBox));
+	speechRateRow->addWidget(m_commentSpeechRate);
+	speechRateRow->addWidget(new QLabel(QStringLiteral("音量"), speechBox));
+	speechRateRow->addWidget(m_commentSpeechVolume);
+	speechLayout->addLayout(speechRateRow);
+	m_commentSpeechNgWords = new QLineEdit(speechBox);
+	m_commentSpeechNgWords->setPlaceholderText(QStringLiteral("読み上げない単語（カンマ区切り・任意）"));
+	speechLayout->addWidget(m_commentSpeechNgWords);
+	m_commentSpeechStatus = makeSectionLabel(QStringLiteral("Windows日本語音声を確認中"), speechBox);
+	speechLayout->addWidget(m_commentSpeechStatus);
+	nicoLayout->addWidget(speechBox);
 	root->addWidget(nicoBox);
 
 	auto *videoBox = new QGroupBox(QStringLiteral("動画リクエスト｜自動再生キュー"), this);
@@ -338,6 +363,14 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_dataService = new InfoDataService(this);
 	m_nicoClient = new NicoLiveClient(this);
 	m_nicoLiveIdEdit->setText(settings.value(QStringLiteral("niconico/lastLiveId")).toString());
+	m_commentSpeechEnabled->setChecked(settings.value(QStringLiteral("niconico/tts/enabled"), false).toBool());
+	m_commentSpeechRate->setValue(settings.value(QStringLiteral("niconico/tts/rate"), 0).toInt());
+	m_commentSpeechVolume->setValue(settings.value(QStringLiteral("niconico/tts/volume"), 80).toInt());
+	m_commentSpeechNgWords->setText(settings.value(QStringLiteral("niconico/tts/ngWords")).toString());
+	m_commentSpeech = new CommentSpeechService(this);
+	m_commentSpeech->initialize();
+	m_commentSpeech->setRate(m_commentSpeechRate->value());
+	m_commentSpeech->setVolume(m_commentSpeechVolume->value());
 	loadVideoQueue();
 	m_dataService->configure(m_areaCodeEdit->text(), m_newsFeedEdit->text(),
 				 m_rankingApiEdit->text());
@@ -412,6 +445,33 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	});
 	connect(m_nicoClient, &NicoLiveClient::statusChanged, this,
 		[this](const QString &status) { m_nicoStatusLabel->setText(status); });
+	connect(m_commentSpeech, &CommentSpeechService::statusChanged, this,
+		[this](const QString &status) { m_commentSpeechStatus->setText(status); });
+	connect(m_commentSpeechEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("niconico/tts/enabled"), enabled);
+		settings.sync();
+		if (!enabled && m_commentSpeech)
+			m_commentSpeech->stop();
+	});
+	connect(m_commentSpeechRate, &QSpinBox::valueChanged, this, [this](int rate) {
+		m_commentSpeech->setRate(rate);
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("niconico/tts/rate"), rate);
+		settings.sync();
+	});
+	connect(m_commentSpeechVolume, &QSpinBox::valueChanged, this, [this](int volume) {
+		m_commentSpeech->setVolume(volume);
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("niconico/tts/volume"), volume);
+		settings.sync();
+	});
+	connect(m_commentSpeechNgWords, &QLineEdit::editingFinished, this, [this]() {
+		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+		settings.setValue(QStringLiteral("niconico/tts/ngWords"), m_commentSpeechNgWords->text());
+		settings.sync();
+	});
+
 	connect(m_nicoClient, &NicoLiveClient::commentReceived, this,
 		[this](const QString &comment) {
 			m_recentNicoComments.prepend(comment);
@@ -419,6 +479,22 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 				m_recentNicoComments.removeLast();
 			m_nicoCommentsLabel->setText(m_recentNicoComments.join(QStringLiteral("\n")));
 			liveInfoState().setComments(m_recentNicoComments);
+			if (m_commentSpeechEnabled->isChecked() && m_commentSpeech) {
+				const qsizetype separator = comment.indexOf(QChar(0xff1a));
+				const QString speechText = separator >= 0 ? comment.mid(separator + 1).trimmed() : comment;
+				const QStringList ngWords = m_commentSpeechNgWords->text().split(
+					QRegularExpression(QStringLiteral("[,，、]")), Qt::SkipEmptyParts);
+				bool blocked = false;
+				for (const QString &word : ngWords) {
+					const QString trimmedWord = word.trimmed();
+					if (!trimmedWord.isEmpty() && speechText.contains(trimmedWord, Qt::CaseInsensitive)) {
+						blocked = true;
+						break;
+					}
+				}
+				if (!blocked)
+					m_commentSpeech->enqueue(speechText);
+			}
 		});
 	connect(m_nicoClient, &NicoLiveClient::videoStreamUrlChanged, this,
 		[this](const QString &url) { attachNicoMediaSource(url); });

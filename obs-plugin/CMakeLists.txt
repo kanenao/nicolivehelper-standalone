@@ -28,6 +28,10 @@ target_link_libraries(
     Qt6::Network
 )
 
+if(WIN32)
+  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE sapi ole32)
+endif()
+
 target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
@@ -48,6 +52,8 @@ target_sources(
     src/nico-watch-socket.hpp
     src/video-request-queue.cpp
     src/video-request-queue.hpp
+    src/comment-speech-service.cpp
+    src/comment-speech-service.hpp
     src/info-overlay-source.cpp
 )
 
