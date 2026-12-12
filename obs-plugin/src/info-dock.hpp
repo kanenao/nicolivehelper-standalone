@@ -23,8 +23,12 @@ private:
 	QLabel *m_weatherLabel = nullptr;
 	QLabel *m_alertsLabel = nullptr;
 	QLabel *m_newsLabel = nullptr;
+	QLabel *m_nicoRankingLabel = nullptr;
+	QLabel *m_kickRankingLabel = nullptr;
+	QLabel *m_reviewedAiLabel = nullptr;
 	QLineEdit *m_areaCodeEdit = nullptr;
 	QLineEdit *m_newsFeedEdit = nullptr;
+	QLineEdit *m_rankingApiEdit = nullptr;
 	QPushButton *m_startButton = nullptr;
 	QPushButton *m_stopButton = nullptr;
 };
