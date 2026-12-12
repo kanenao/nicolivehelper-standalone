@@ -271,6 +271,12 @@ class ObsMirrorService {
     }
   }
 
+  clearComments() {
+    this.comments = [];
+    this.broadcast({ type: 'clear' });
+    return true;
+  }
+
   pushComment(rawComment) {
     if (!rawComment || typeof rawComment !== 'object') return false;
     const comment = {
