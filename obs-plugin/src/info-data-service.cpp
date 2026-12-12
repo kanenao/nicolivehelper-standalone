@@ -7,7 +7,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
-#include <QTimeZone>
 #include <QSet>
 #include <QUrl>
 #include <QXmlStreamReader>
