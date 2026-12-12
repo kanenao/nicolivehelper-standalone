@@ -207,7 +207,7 @@ int main()
     quake.insert("maxi", "5-");
     const auto severe = InfoDataService::parseEarthquakePayload(quakePayload(), now);
     EarthquakeSpeechGate gate;
-    ok &= require(earthquakeSpeechScript(severe).contains(QStringLiteral("最大震度5弱")), "speech preserves official intensity");
+    ok &= require(earthquakeSpeechScript(severe).contains(QStringLiteral("最大震度、5じゃく")), "speech preserves official intensity");
     ok &= require(gate.shouldAnnounce(severe, true, now), "first earthquake is announced");
     ok &= require(!gate.shouldAnnounce(severe, true, now + 60000), "identical severe report suppressed within two minutes");
     ok &= require(!gate.shouldAnnounce(severe, false, now + 120000), "unhealthy feed cannot repeat");
@@ -217,6 +217,10 @@ int main()
     corrected.level = 7;
     ok &= require(gate.shouldAnnounce(corrected, true, now + 121000), "corrected intensity announced immediately");
     ok &= require(!gate.shouldAnnounce(corrected, true, now + 16 * 60000), "expired report cannot repeat");
+    ok &= require(CasterVoice::rate(CasterVoice::Disaster) < CasterVoice::rate(CasterVoice::News)
+        && CasterVoice::rate(CasterVoice::News) < CasterVoice::rate(CasterVoice::Sports), "caster profile speech rate ordering");
+    ok &= require(CasterVoice::intensityReading(QStringLiteral("6強")) == QStringLiteral("6きょう"), "explicit intensity reading");
+    ok &= require(CasterVoice::sample(CasterVoice::Disaster).contains(QStringLiteral("訓練")), "disaster preview explicitly marked as training");
     if (!ok)
         return 1;
 

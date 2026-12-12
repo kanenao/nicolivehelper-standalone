@@ -1,5 +1,6 @@
 #pragma once
 #include "live-info-state.hpp"
+#include "caster-voice.hpp"
 #include <QDateTime>
 
 inline QString earthquakeSpeechScript(const EarthquakeReport &report)
@@ -8,8 +9,8 @@ inline QString earthquakeSpeechScript(const EarthquakeReport &report)
         return {};
     const QString time = QDateTime::fromMSecsSinceEpoch(report.occurredAt)
         .toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("M月d日 H時mm分"));
-    QString text = QStringLiteral("地震情報です。気象庁の発表によりますと、%1ごろ、最大震度%2の地震がありました。")
-        .arg(time, report.intensity);
+    QString text = QStringLiteral("地震情報です。気象庁の発表によりますと、%1ごろ、地震がありました。最大震度、%2。")
+        .arg(time, CasterVoice::intensityReading(report.intensity));
     if (!report.region.isEmpty())
         text += QStringLiteral("震源は%1です。").arg(report.region);
     if (!report.magnitude.isEmpty())

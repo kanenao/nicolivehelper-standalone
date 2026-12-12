@@ -81,6 +81,7 @@ bool CommentSpeechService::initialize()
 		voices->Release();
 	}
 
+	m_japaneseVoice = japaneseVoiceSelected;
 	m_voice->SetRate(m_rate);
 	m_voice->SetVolume(static_cast<USHORT>(m_volume));
 	emit statusChanged(japaneseVoiceSelected
@@ -90,6 +91,61 @@ bool CommentSpeechService::initialize()
 #else
 	emit statusChanged(QStringLiteral("コメント読み上げは現在Windows版のみ対応しています"));
 	return false;
+#endif
+}
+
+QMap<QString, QString> CommentSpeechService::japaneseVoices()
+{
+    QMap<QString, QString> result;
+#ifdef _WIN32
+    if (!initialize()) return result;
+    ISpObjectTokenCategory *category = nullptr;
+    IEnumSpObjectTokens *voices = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL,
+        IID_ISpObjectTokenCategory, reinterpret_cast<void **>(&category))) && category) {
+        if (SUCCEEDED(category->SetId(SPCAT_VOICES, FALSE)))
+            category->EnumTokens(L"Language=411", nullptr, &voices);
+        category->Release();
+    }
+    if (voices) {
+        ULONG count = 0;
+        if (SUCCEEDED(voices->GetCount(&count))) {
+            for (ULONG i = 0; i < count; ++i) {
+                ISpObjectToken *token = nullptr;
+                if (FAILED(voices->Item(i, &token)) || !token) continue;
+                WCHAR *id = nullptr;
+                WCHAR *name = nullptr;
+                if (SUCCEEDED(token->GetId(&id)) && id) {
+                    token->GetStringValue(nullptr, &name);
+                    const QString key = QString::fromWCharArray(id);
+                    result.insert(key, name ? QString::fromWCharArray(name) : key);
+                }
+                if (id) CoTaskMemFree(id);
+                if (name) CoTaskMemFree(name);
+                token->Release();
+            }
+        }
+        voices->Release();
+    }
+#endif
+    return result;
+}
+
+bool CommentSpeechService::selectJapaneseVoice(const QString &id)
+{
+#ifdef _WIN32
+    if (!japaneseVoices().contains(id)) return false;
+    ISpObjectToken *token = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_SpObjectToken, nullptr, CLSCTX_ALL,
+        IID_ISpObjectToken, reinterpret_cast<void **>(&token))) || !token) return false;
+    const HRESULT opened = token->SetId(nullptr, reinterpret_cast<const WCHAR *>(id.utf16()), FALSE);
+    const bool success = SUCCEEDED(opened) && SUCCEEDED(m_voice->SetVoice(token));
+    token->Release();
+    if (success) m_japaneseVoice = true;
+    return success;
+#else
+    Q_UNUSED(id);
+    return false;
 #endif
 }
 
@@ -128,14 +184,15 @@ void CommentSpeechService::enqueue(const QString &text)
 		m_pumpTimer->start();
 }
 
-bool CommentSpeechService::speakPriority(const QString &text)
+bool CommentSpeechService::speakPriority(const QString &text, int rate)
 {
-    if (text.trimmed().isEmpty() || !initialize())
+    if (text.trimmed().isEmpty() || !initialize() || !m_japaneseVoice)
         return false;
     m_pending.clear();
     m_pumpTimer->stop();
 #ifdef _WIN32
     const QString plain = text.left(600);
+    m_voice->SetRate(qBound(-10, rate, 10));
     const HRESULT result = m_voice->Speak(
         reinterpret_cast<const WCHAR *>(plain.utf16()),
         SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr);
@@ -145,6 +202,7 @@ bool CommentSpeechService::speakPriority(const QString &text)
     }
     return true;
 #else
+    Q_UNUSED(rate);
     return false;
 #endif
 }
@@ -173,6 +231,7 @@ void CommentSpeechService::pump()
 		return;
 	}
 	const QString text = m_pending.dequeue();
+	m_voice->SetRate(m_rate);
 	const HRESULT result = m_voice->Speak(
 		reinterpret_cast<const WCHAR *>(text.utf16()),
 		SPF_ASYNC | SPF_IS_NOT_XML, nullptr);

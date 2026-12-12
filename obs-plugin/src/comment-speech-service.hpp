@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QQueue>
 #include <QString>
+#include <QMap>
 
 class QTimer;
 
@@ -17,10 +18,13 @@ public:
 	~CommentSpeechService() override;
 
 	bool initialize();
+	QMap<QString, QString> japaneseVoices();
+	bool selectJapaneseVoice(const QString &id);
+	bool hasJapaneseVoice() const { return m_japaneseVoice; }
 	void setRate(int rate);
 	void setVolume(int volume);
 	void enqueue(const QString &text);
-	bool speakPriority(const QString &text);
+	bool speakPriority(const QString &text, int rate);
 	void stop();
 
 signals:
@@ -32,6 +36,7 @@ private:
 	QTimer *m_pumpTimer = nullptr;
 	QQueue<QString> m_pending;
 	int m_rate = 0;
+	bool m_japaneseVoice = false;
 	int m_volume = 80;
 #ifdef _WIN32
 	ISpVoice *m_voice = nullptr;

@@ -184,6 +184,18 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	speechLayout->addWidget(m_earthquakeSpeechEnabled);
 	m_earthquakeSpeechStatus = makeSectionLabel(QStringLiteral("地震アナウンス待機中（Windows既定音声出力）"), speechBox);
 	speechLayout->addWidget(m_earthquakeSpeechStatus);
+    speechLayout->addWidget(new QLabel(QStringLiteral("AIキャスター｜日本語音声"), speechBox));
+    m_casterVoice = new QComboBox(speechBox);
+    speechLayout->addWidget(m_casterVoice);
+    m_casterProfile = new QComboBox(speechBox);
+    m_casterProfile->addItem(QStringLiteral("ニュース：落ち着いた話速"), CasterVoice::News);
+    m_casterProfile->addItem(QStringLiteral("防災：ゆっくり明瞭"), CasterVoice::Disaster);
+    m_casterProfile->addItem(QStringLiteral("実況：テンポ重視"), CasterVoice::Sports);
+    speechLayout->addWidget(m_casterProfile);
+    m_casterPreview = new QPushButton(QStringLiteral("選択した音声を試聴（配信停止中のみ）"), speechBox);
+    speechLayout->addWidget(m_casterPreview);
+    auto *stopCasterPreview = new QPushButton(QStringLiteral("試聴停止"), speechBox);
+    speechLayout->addWidget(stopCasterPreview);
 	auto *speechRateRow = new QHBoxLayout();
 	m_commentSpeechRate = new QSpinBox(speechBox);
 	m_commentSpeechRate->setRange(-10, 10);
@@ -469,6 +481,39 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	connect(m_commentSpeech, &CommentSpeechService::statusChanged, this,
 		[this](const QString &status) { m_commentSpeechStatus->setText(status); });
 	m_commentSpeech->initialize();
+    const auto japaneseVoices = m_commentSpeech->japaneseVoices();
+    for (auto it = japaneseVoices.cbegin(); it != japaneseVoices.cend(); ++it)
+        m_casterVoice->addItem(it.value(), it.key());
+    if (japaneseVoices.isEmpty()) {
+        m_casterVoice->addItem(QStringLiteral("日本語SAPI音声がありません"));
+        m_casterVoice->setEnabled(false);
+        m_casterPreview->setEnabled(false);
+    } else {
+        const int saved = m_casterVoice->findData(settings.value(QStringLiteral("station/casterVoice")));
+        if (saved >= 0) m_casterVoice->setCurrentIndex(saved);
+        m_commentSpeech->selectJapaneseVoice(m_casterVoice->currentData().toString());
+    }
+    connect(m_casterVoice, &QComboBox::currentIndexChanged, this, [this](int) {
+        if (liveInfoState().snapshot().streaming) return;
+        const QString id = m_casterVoice->currentData().toString();
+        m_commentSpeech->stop();
+        if (m_commentSpeech->selectJapaneseVoice(id)) {
+            QSettings voiceSettings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
+            voiceSettings.setValue(QStringLiteral("station/casterVoice"), id);
+            m_commentSpeechStatus->setText(QStringLiteral("キャスター音声を変更しました"));
+        } else {
+            m_commentSpeechStatus->setText(QStringLiteral("音声変更に失敗しました"));
+        }
+    });
+    connect(m_casterPreview, &QPushButton::clicked, this, [this]() {
+        if (liveInfoState().snapshot().streaming) return;
+        const auto profile = static_cast<CasterVoice::Profile>(m_casterProfile->currentData().toInt());
+        if (!m_commentSpeech->speakPriority(CasterVoice::sample(profile), CasterVoice::rate(profile)))
+            m_commentSpeechStatus->setText(QStringLiteral("日本語音声を試聴できません"));
+    });
+    connect(stopCasterPreview, &QPushButton::clicked, this, [this]() {
+        if (!liveInfoState().snapshot().streaming) m_commentSpeech->stop();
+    });
 	connect(m_commentSpeechEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/tts/enabled"), enabled);
@@ -1169,7 +1214,7 @@ void KanachinInfoDock::updateEarthquakeSpeech()
         return;
     }
     if (m_earthquakeSpeechGate.shouldAnnounce(report, true, QDateTime::currentMSecsSinceEpoch())) {
-        const bool spoken = m_commentSpeech->speakPriority(earthquakeSpeechScript(report));
+        const bool spoken = m_commentSpeech->speakPriority(earthquakeSpeechScript(report), CasterVoice::rate(CasterVoice::Disaster));
         m_earthquakeSpeechStatus->setText(spoken
             ? QStringLiteral("地震情報を優先読み上げ中（コメント音声を停止）")
             : QStringLiteral("地震音声を再生できません。音声設定を確認してください"));
@@ -1179,6 +1224,9 @@ void KanachinInfoDock::updateEarthquakeSpeech()
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
+    if (m_casterVoice) m_casterVoice->setEnabled(!streaming && !m_casterVoice->currentData().toString().isEmpty());
+    if (m_casterPreview) m_casterPreview->setEnabled(!streaming && m_commentSpeech->hasJapaneseVoice());
+    if (streaming && m_commentSpeech) m_commentSpeech->stop();
 	updateEarthquakeSpeech();
 	if (streaming && m_autoStartOnStreaming && m_autoStartOnStreaming->isChecked()) {
 		if (m_dataService && !m_dataService->isRunning()) {

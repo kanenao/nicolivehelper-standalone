@@ -3,6 +3,7 @@
 #include "program-scheduler.hpp"
 #include "comment-speech-service.hpp"
 #include "earthquake-speech.hpp"
+#include "caster-voice.hpp"
 #include "video-request-queue.hpp"
 
 #include <obs.h>
@@ -64,6 +65,9 @@ private:
 	QCheckBox *m_commentSpeechEnabled = nullptr;
 	QCheckBox *m_earthquakeSpeechEnabled = nullptr;
 	QLabel *m_earthquakeSpeechStatus = nullptr;
+	QComboBox *m_casterVoice = nullptr;
+	QComboBox *m_casterProfile = nullptr;
+	QPushButton *m_casterPreview = nullptr;
 	EarthquakeSpeechGate m_earthquakeSpeechGate;
 	bool m_earthquakeSpeechActive = false;
 	QSpinBox *m_commentSpeechRate = nullptr;
