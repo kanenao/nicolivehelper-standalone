@@ -161,6 +161,7 @@ function normalizeRankings(payload, now = Date.now()) {
         : Number(row.viewers);
       const active = platform === 'nico' ? Number(row.activeEstimate) : Number(row.activeUsers);
       return {
+        platform,
         id: row.id,
         name: safeText(row.name || row.id, 90),
         title: safeText(row.title || '番組タイトル未取得', 160),
