@@ -368,7 +368,6 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_commentSpeechVolume->setValue(settings.value(QStringLiteral("niconico/tts/volume"), 80).toInt());
 	m_commentSpeechNgWords->setText(settings.value(QStringLiteral("niconico/tts/ngWords")).toString());
 	m_commentSpeech = new CommentSpeechService(this);
-	m_commentSpeech->initialize();
 	m_commentSpeech->setRate(m_commentSpeechRate->value());
 	m_commentSpeech->setVolume(m_commentSpeechVolume->value());
 	loadVideoQueue();
@@ -447,6 +446,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		[this](const QString &status) { m_nicoStatusLabel->setText(status); });
 	connect(m_commentSpeech, &CommentSpeechService::statusChanged, this,
 		[this](const QString &status) { m_commentSpeechStatus->setText(status); });
+	m_commentSpeech->initialize();
 	connect(m_commentSpeechEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/tts/enabled"), enabled);
