@@ -176,7 +176,6 @@
 
   function render(state) {
     if (!state) return;
-    state.current = state;
     document.body.dataset.mode = state.settings && state.settings.displayMode === 'overlay' ? 'overlay' : 'full';
     $('live-state').textContent = state.running ? '● 自動放送中' : '待機中';
     $('live-state').classList.toggle('stopped', !state.running);
