@@ -160,9 +160,7 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 
 	const QUrl feedUrl(newsFeedUrl.trimmed());
 	if (feedUrl.isValid() && feedUrl.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0
-	    && !feedUrl.host().isEmpty() && feedUrl.userName().isEmpty()
-	    && feedUrl.password().isEmpty() && feedUrl.query().isEmpty()
-	    && feedUrl.fragment().isEmpty()) {
+	    && !feedUrl.host().isEmpty()) {
 		m_newsFeedUrl = feedUrl.toString();
 	}
 
