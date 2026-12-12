@@ -95,5 +95,9 @@ if(BUILD_TESTING)
     src/program-scheduler.hpp
   )
   target_link_libraries(program-scheduler-test PRIVATE Qt6::Core)
+  target_include_directories(
+    program-scheduler-test
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
   add_test(NAME program-scheduler-test COMMAND program-scheduler-test)
 endif()
