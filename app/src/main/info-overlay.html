@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ws://127.0.0.1:*;">
+  <title>KANACHIN 24H INFO BROADCAST</title>
+  <link rel="stylesheet" href="info-overlay.css">
+</head>
+<body data-mode="full">
+  <div id="program" class="program">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark">K</span>
+        <div><strong>KANACHIN LIVE INFO</strong><small>24 HOURS AUTOMATIC INFORMATION</small></div>
+      </div>
+      <div class="header-right">
+        <span id="live-state" class="live-state">情報取得待ち</span>
+        <time id="clock">--:--:--</time>
+      </div>
+    </header>
+
+    <div id="alert-bar" class="alert-bar" hidden>
+      <span id="alert-label">速報</span>
+      <strong id="alert-title"></strong>
+      <small id="alert-source">気象庁</small>
+    </div>
+
+    <main class="stage">
+      <div class="stage-heading">
+        <span id="scene-kicker">WEATHER</span>
+        <span id="scene-time">情報を取得しています</span>
+      </div>
+      <section id="scene-content" class="scene-content" aria-live="off">
+        <div class="loading">24時間情報番組を準備しています…</div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="ticker-label" id="ticker-label">LIVE INFO</div>
+      <div class="ticker-window"><div id="ticker-text" class="ticker-text">情報を取得しています…</div></div>
+      <div id="source-line" class="source-line">出典・取得時刻を確認中</div>
+    </footer>
+  </div>
+  <script src="info-overlay.js"></script>
+</body>
+</html>
