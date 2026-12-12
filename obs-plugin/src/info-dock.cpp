@@ -1,6 +1,7 @@
 #include "info-dock.hpp"
 
 #include "info-data-service.hpp"
+#include "live-info-state.hpp"
 
 #include <QDateTime>
 #include <QFrame>
@@ -259,6 +260,7 @@ void KanachinInfoDock::applySettings()
 
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
+	liveInfoState().setStreaming(streaming);
 	if (!m_streamingLabel)
 		return;
 
