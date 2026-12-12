@@ -134,13 +134,13 @@ function parseJmaForecast(payload, areaCode, now = Date.now()) {
   return forecast;
 }
 
-function validHttpsUrl(value, allowLoopback = false) {
+function validHttpsUrl(value, allowLoopback = false, preservePath = false) {
   try {
     const url = new URL(String(value || '').trim());
     if (url.protocol !== 'https:' && !(allowLoopback && url.protocol === 'http:' && ['127.0.0.1', 'localhost', '::1'].includes(url.hostname))) return '';
     if (url.username || url.password || url.port && url.port !== '443') return '';
     if (!allowLoopback && (url.hostname === 'localhost' || url.hostname.endsWith('.local') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(url.hostname))) return '';
-    return url.origin;
+    return preservePath ? url.toString() : url.origin;
   } catch (e) {
     return '';
   }
@@ -157,7 +157,7 @@ function normalizeRankings(payload, now = Date.now()) {
     frameTimes.push(fetchedAt);
     const rows = frame.entries.filter(row => row && typeof row.id === 'string').map(row => {
       const viewers = platform === 'nico'
-        ? Number(row.nicoConcurrentEstimate && row.nicoConcurrentEstimate.value ?? row.viewers)
+        ? Number((row.nicoConcurrentEstimate && row.nicoConcurrentEstimate.value) ?? row.viewers)
         : Number(row.viewers);
       const active = platform === 'nico' ? Number(row.activeEstimate) : Number(row.activeUsers);
       return {
@@ -242,7 +242,7 @@ class InfoBroadcastService {
   sanitizeSettings(raw = {}) {
     const rankingBaseUrl = validHttpsUrl(raw.rankingBaseUrl || DEFAULTS.rankingBaseUrl, true) || DEFAULTS.rankingBaseUrl;
     const rankingFallbackUrl = validHttpsUrl(raw.rankingFallbackUrl || DEFAULTS.rankingFallbackUrl, true) || DEFAULTS.rankingFallbackUrl;
-    const newsRssUrl = validHttpsUrl(raw.newsRssUrl || DEFAULTS.newsRssUrl) || DEFAULTS.newsRssUrl;
+    const newsRssUrl = validHttpsUrl(raw.newsRssUrl || DEFAULTS.newsRssUrl, false, true) || DEFAULTS.newsRssUrl;
     const area = String(raw.weatherAreaCode || DEFAULTS.weatherAreaCode).replace(/\D/g, '').slice(0, 6);
     const sceneSeconds = Number(raw.sceneSeconds);
     return {
