@@ -12,6 +12,7 @@ struct LiveInfoSnapshot {
 	QStringList nicoRanking;
 	QStringList kickRanking;
 	QStringList reviewedAi;
+	QStringList comments;
 	bool streaming = false;
 };
 
@@ -23,6 +24,7 @@ public:
 	void setNicoRanking(const QStringList &value);
 	void setKickRanking(const QStringList &value);
 	void setReviewedAi(const QStringList &value);
+	void setComments(const QStringList &value);
 	void setServiceStatus(const QString &value);
 	void setStreaming(bool value);
 	LiveInfoSnapshot snapshot() const;

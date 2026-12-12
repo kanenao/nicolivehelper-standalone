@@ -15,7 +15,7 @@ add_library(${CMAKE_PROJECT_NAME} MODULE)
 
 find_package(libobs REQUIRED)
 find_package(obs-frontend-api REQUIRED)
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets)
 
 target_link_libraries(
   ${CMAKE_PROJECT_NAME}
@@ -26,6 +26,7 @@ target_link_libraries(
     Qt6::Gui
     Qt6::Widgets
     Qt6::Network
+    Qt6::WebSockets
 )
 
 target_sources(
@@ -40,6 +41,10 @@ target_sources(
     src/live-info-state.hpp
     src/program-scheduler.cpp
     src/program-scheduler.hpp
+    src/nico-protocol.cpp
+    src/nico-protocol.hpp
+    src/nico-live-client.cpp
+    src/nico-live-client.hpp
     src/info-overlay-source.cpp
 )
 
@@ -100,4 +105,14 @@ if(BUILD_TESTING)
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
   add_test(NAME program-scheduler-test COMMAND program-scheduler-test)
+
+  add_executable(
+    nico-protocol-test
+    tests/nico-protocol-test.cpp
+    src/nico-protocol.cpp
+    src/nico-protocol.hpp
+  )
+  target_link_libraries(nico-protocol-test PRIVATE Qt6::Core)
+  target_include_directories(nico-protocol-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  add_test(NAME nico-protocol-test COMMAND nico-protocol-test)
 endif()

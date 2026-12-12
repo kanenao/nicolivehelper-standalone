@@ -121,15 +121,18 @@ QImage renderOverlay(const QString &title, const LiveInfoSnapshot &state)
 			 state.streaming ? QStringLiteral("● OBS 配信中") : QStringLiteral("● OBS 待機中"));
 
 	const int leftX = 32, rightX = 976, columnWidth = 912;
-	drawCard(painter, QRect(leftX, 128, columnWidth, 176),
+	drawCard(painter, QRect(leftX, 128, columnWidth, 136),
 		 QStringLiteral("天気予報｜気象庁"), QColor(QStringLiteral("#e3a42d")),
 		 state.weather.isEmpty() ? QStringList{QStringLiteral("取得待ち")} : QStringList{state.weather}, 2);
-	drawCard(painter, QRect(leftX, 324, columnWidth, 300),
+	drawCard(painter, QRect(leftX, 284, columnWidth, 240),
 		 QStringLiteral("地震・気象速報｜気象庁"), QColor(QStringLiteral("#d94b43")),
-		 state.alerts.isEmpty() ? QStringList{QStringLiteral("現在、表示対象の速報はありません")} : state.alerts, 5);
-	drawCard(painter, QRect(leftX, 644, columnWidth, 320),
+		 state.alerts.isEmpty() ? QStringList{QStringLiteral("現在、表示対象の速報はありません")} : state.alerts, 4);
+	drawCard(painter, QRect(leftX, 544, columnWidth, 210),
 		 QStringLiteral("ニュース速報"), QColor(QStringLiteral("#3976bd")),
-		 state.news.isEmpty() ? QStringList{QStringLiteral("ニュース取得待ち")} : state.news, 5);
+		 state.news.isEmpty() ? QStringList{QStringLiteral("ニュース取得待ち")} : state.news, 3);
+	drawCard(painter, QRect(leftX, 774, columnWidth, 190),
+		 QStringLiteral("ニコニコ生放送｜リアルタイムコメント"), QColor(QStringLiteral("#1684d6")),
+		 state.comments.isEmpty() ? QStringList{QStringLiteral("番組IDを入力してミラーを開始してください")} : state.comments, 3);
 
 	drawCard(painter, QRect(rightX, 128, columnWidth, 264),
 		 QStringLiteral("ニコニコ生放送｜LIVEランキング"), QColor(QStringLiteral("#1684d6")),
@@ -302,6 +305,10 @@ QString tickerMessage(const LiveInfoSnapshot &state)
 	for (const QString &item : state.news) {
 		if (!item.trimmed().isEmpty())
 			items.append(QStringLiteral("【ニュース】%1").arg(item));
+	}
+	for (const QString &item : state.comments.mid(0, 3)) {
+		if (!item.trimmed().isEmpty())
+			items.append(QStringLiteral("【ニコ生コメント】%1").arg(item));
 	}
 	if (items.isEmpty())
 		return QStringLiteral("現在、表示対象の速報はありません｜KANACHIN LIVE INFO");

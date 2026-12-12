@@ -38,6 +38,12 @@ void LiveInfoState::setReviewedAi(const QStringList &value)
 	m_state.reviewedAi = value;
 }
 
+void LiveInfoState::setComments(const QStringList &value)
+{
+	QMutexLocker lock(&m_mutex);
+	m_state.comments = value;
+}
+
 void LiveInfoState::setServiceStatus(const QString &value)
 {
 	QMutexLocker lock(&m_mutex);
