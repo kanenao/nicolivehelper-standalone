@@ -740,12 +740,20 @@ void KanachinInfoDock::playNextVideoRequest()
 
 void KanachinInfoDock::stopVideoRequest()
 {
-	m_videoPlaybackTimer->stop();
+	if (m_videoPlaybackTimer)
+		m_videoPlaybackTimer->stop();
 	m_videoIsPlaying = false;
-	if (m_videoRequestSource)
+	if (m_videoRequestSource) {
 		obs_source_media_stop(m_videoRequestSource);
+		obs_data_t *settings = obs_data_create();
+		obs_data_set_string(settings, "input", "");
+		obs_source_update(m_videoRequestSource, settings);
+		obs_data_release(settings);
+		obs_source_media_stop(m_videoRequestSource);
+	}
+	m_currentVideoTitle.clear();
 	if (m_videoStatusLabel)
-		m_videoStatusLabel->setText(QStringLiteral("動画再生を停止しました"));
+		m_videoStatusLabel->setText(QStringLiteral("動画再生を停止しました。再生URLを消去しました"));
 }
 
 void KanachinInfoDock::updateVideoPlayback()

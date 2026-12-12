@@ -34,6 +34,8 @@ bool VideoRequestQueue::normalizeSource(const QString &input, QString *normalize
 		*localFile = false;
 
 	const QString raw = input.trimmed();
+	if (raw.size() > 2048)
+		return fail(error, QStringLiteral("動画URL・ファイルパスは2048文字以内にしてください"));
 	if (raw.isEmpty())
 		return fail(error, QStringLiteral("動画ファイルまたはHTTPS動画URLを入力してください"));
 

@@ -46,6 +46,8 @@ target_sources(
     src/nico-live-client.hpp
     src/nico-watch-socket.cpp
     src/nico-watch-socket.hpp
+    src/video-request-queue.cpp
+    src/video-request-queue.hpp
     src/info-overlay-source.cpp
 )
 
