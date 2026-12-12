@@ -213,7 +213,18 @@ const stsenApi = {
     return ipcRenderer.invoke(`remote-action-res:${actionId}`, { data, error });
   },
   getRemoteServerStatus: () => ipcRenderer.invoke('get-remote-server-status'),
-  updateRemoteServerConfig: (config) => ipcRenderer.invoke('remote-server-update-config', config)
+  updateRemoteServerConfig: (config) => ipcRenderer.invoke('remote-server-update-config', config),
+  loadMirrorLive: (lvid) => ipcRenderer.invoke('obs-mirror-load-live', lvid),
+  openMirrorPlayer: (lvid) => ipcRenderer.invoke('obs-mirror-open-player', lvid),
+  connectObs: (config) => ipcRenderer.invoke('obs-mirror-connect', config),
+  disconnectObs: () => ipcRenderer.invoke('obs-mirror-disconnect'),
+  getObsScenes: () => ipcRenderer.invoke('obs-mirror-get-scenes'),
+  addPlayerCapture: (options) => ipcRenderer.invoke('obs-mirror-add-video', options),
+  setPlayerWindow: (options) => ipcRenderer.invoke('obs-mirror-set-player-window', options),
+  addCommentOverlay: (options) => ipcRenderer.invoke('obs-mirror-add-comments', options),
+  setObsOverlayOptions: (options) => ipcRenderer.invoke('obs-mirror-set-options', options),
+  getObsMirrorStatus: () => ipcRenderer.invoke('obs-mirror-get-status'),
+  pushObsMirrorComment: (comment) => ipcRenderer.send('obs-mirror-comment', comment)
 };
 
 // 安全にメインワールドへ公開 (contextIsolation: true 対応)
