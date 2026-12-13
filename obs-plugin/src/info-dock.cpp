@@ -511,11 +511,9 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
     });
     connect(m_tvCommentClient, &NicoLiveClient::broadcastEnded, this, [this]() { stopTvComments(); });
     // Dedicated own-room receiver. Do not connect its HLS URL to an OBS source.
-    connect(m_tvCommentClient, &NicoLiveClient::commentReceived, this, [this](const QString &display) {
-        if (!m_tvCommentEnabled->isChecked() || m_tvCommentScene.isEmpty()) return;
-        const qsizetype split = display.indexOf(QChar(0xff1a));
-        if (split < 0) return;
-        const QString body = display.mid(split+1).trimmed();
+    connect(m_tvCommentClient, &NicoLiveClient::commentBodyReceived, this, [this](const QString &content) {
+        if (!m_tvCommentEnabled->isChecked() || m_tvCommentScene.isEmpty() || currentSceneName() != m_tvCommentScene) return;
+        const QString body = content.trimmed();
         const auto ngWords = m_commentSpeechNgWords->text().split(QRegularExpression(QStringLiteral("[,，、]")), Qt::SkipEmptyParts);
         for (const auto &word : ngWords) {
             const QString ng = word.trimmed();
@@ -1481,7 +1479,7 @@ void KanachinInfoDock::updateTvComments()
     const auto state = liveInfoState().snapshot();
     const QString scene = currentSceneName();
     if (!m_tvCommentEnabled->isChecked() || !state.streaming || state.earthquake.level > 0
-        || scene.isEmpty() || scene == m_emergencySceneSelector->currentData().toString()) {
+        || !state.earthquakeFeedHealthy || scene.isEmpty() || scene == m_emergencySceneSelector->currentData().toString()) {
         liveInfoState().setFlowCommentsEnabled(false);
         m_tvCommentScene.clear();
         return;

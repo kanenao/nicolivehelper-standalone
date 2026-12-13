@@ -108,6 +108,8 @@ int main()
     ok &= require(vote.remaining(1000)==10 && vote.remaining(11000)==0, "ten second runoff deadline");
     FlowComments flow;
     ok &= require(!flow.append(QStringLiteral("1 123456"),1000), "poll commands excluded from flow");
+    ok &= require(!flow.append(QStringLiteral("https://example.com"),1000), "links excluded from public flow");
+    ok &= require(!flow.append(QStringLiteral("WWW.example.com"),1000), "case-insensitive link exclusion");
     for (int i=0;i<FlowComments::LaneCount;++i)
         ok &= require(flow.append(QStringLiteral("テストコメント"),1000), "available lanes accept comments");
     ok &= require(!flow.append(QStringLiteral("overflow"),1001), "comment flood is dropped");

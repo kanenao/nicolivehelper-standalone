@@ -24,6 +24,7 @@ public:
 signals:
 	void statusChanged(const QString &status);
 	void commentReceived(const QString &displayText);
+	void commentBodyReceived(const QString &content);
 	void identifiedCommentReceived(const QString &userId, const QString &content);
 	void videoStreamUrlChanged(const QString &url);
 	void broadcastEnded();

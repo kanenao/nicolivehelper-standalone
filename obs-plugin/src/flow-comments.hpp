@@ -18,13 +18,15 @@ public:
     static constexpr qint64 Spacing = 3000;
     static constexpr int Speed = 480;
     static constexpr int MaxWidth = 1280;
+    static_assert(Spacing * Speed / 1000 > MaxWidth + 32, "comment lanes must not overlap");
     void clear() { m_rows.clear(); m_free.fill(0); m_last = 0; }
     bool append(QString text, qint64 now) {
         if (now <= 0) return false;
         if (now < m_last) clear();
         m_last = now;
-        text.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]")), QStringLiteral(" "));
+        text.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f-\\x9f\\x{202a}-\\x{202e}\\x{2066}-\\x{2069}]")), QStringLiteral(" "));
         text = text.simplified();
+        if (text.contains(QRegularExpression(QStringLiteral("(?:https?://|www\\.)"), QRegularExpression::CaseInsensitiveOption))) return false;
         if (text.isEmpty() || QRegularExpression(QStringLiteral("^[12] [0-9]{6}$")).match(text).hasMatch()) return false;
         if (text.size() > 80) {
             text = text.left(80);
