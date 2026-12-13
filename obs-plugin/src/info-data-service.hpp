@@ -7,6 +7,7 @@
 
 #include <functional>
 #include "live-info-state.hpp"
+#include "web-comment-feed.hpp"
 
 class QUrl;
 
@@ -19,6 +20,7 @@ public:
 	void start();
 	void stop();
 	bool isRunning() const { return m_running; }
+	void setWebCommentsEnabled(bool enabled);
 	void configure(const QString &areaCode, const QString &newsFeedUrl, const QString &rankingApiBaseUrl);
 
 	QString areaCode() const { return m_areaCode; }
@@ -46,13 +48,21 @@ signals:
 	void kickRankingChanged(const QStringList &entries);
 	void reviewedAiChanged(const QStringList &entries);
 	void serviceStatusChanged(const QString &text);
+	void webCommentsStatusChanged(const QString &text);
+	void webCommentReceived(const QString &text);
 
 private:
 	using SuccessHandler = std::function<void(const QByteArray &)>;
 	using FailureHandler = std::function<void(const QString &)>;
 
-	void request(const QUrl &url, qsizetype maxBytes, SuccessHandler success, FailureHandler failure);
+	void request(const QUrl &url, qsizetype maxBytes, SuccessHandler success, FailureHandler failure, bool sameOriginOnly = false);
 	void refreshWeather();
+	void refreshWebComments();
+	WebCommentFeed m_webCommentFeed;
+	QTimer m_webCommentsTimer;
+	bool m_webCommentsEnabled = false;
+	bool m_webCommentsPending = false;
+	quint64 m_webCommentsGeneration = 0;
 	void refreshNews();
 	void refreshAlerts();
 	void refreshRankings();

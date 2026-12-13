@@ -276,10 +276,13 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
     root->addWidget(cruiseBox);
     auto *tvCommentBox = new QGroupBox(QStringLiteral("KANACHIN TV｜流れるコメント"), this);
     auto *tvCommentLayout = new QVBoxLayout(tvCommentBox);
+    m_tvCommentSource = new QComboBox(tvCommentBox);
+    m_tvCommentSource->addItems({QStringLiteral("自分のニコ生コメント"), QStringLiteral("KANACHIN TV Web承認済みコメント")});
+    tvCommentLayout->addWidget(m_tvCommentSource);
     m_tvCommentRoom = new QLineEdit(tvCommentBox);
     m_tvCommentRoom->setPlaceholderText(QStringLiteral("自分のニコ生番組ID（lv...）"));
     tvCommentLayout->addWidget(m_tvCommentRoom);
-    m_tvCommentEnabled = new QCheckBox(QStringLiteral("自分の番組のコメントを放送画面に流す（公開表示）"), tvCommentBox);
+    m_tvCommentEnabled = new QCheckBox(QStringLiteral("選択したコメントを放送画面に流す（公開表示）"), tvCommentBox);
     tvCommentLayout->addWidget(m_tvCommentEnabled);
     auto *tvCommentStart = new QPushButton(QStringLiteral("コメント受信開始"), tvCommentBox);
     auto *tvCommentStop = new QPushButton(QStringLiteral("受信停止・画面消去"), tvCommentBox);
@@ -288,6 +291,10 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
     m_tvCommentStatus = makeSectionLabel(QStringLiteral("待機中｜配信中に有効化して受信開始"), tvCommentBox);
     tvCommentLayout->addWidget(m_tvCommentStatus);
     root->addWidget(tvCommentBox);
+    connect(m_tvCommentSource, &QComboBox::currentIndexChanged, this, [this](int index) {
+        stopTvComments();
+        m_tvCommentRoom->setEnabled(index == 0);
+    });
     connect(tvCommentStart, &QPushButton::clicked, this, [this]() { startTvComments(); });
     connect(tvCommentStop, &QPushButton::clicked, this, [this]() { stopTvComments(); });
     connect(m_tvCommentEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -506,6 +513,15 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_nicoClient = new NicoLiveClient(this);
     m_cruiseVoteClient = new NicoLiveClient(this);
     m_tvCommentClient = new NicoLiveClient(this);
+    connect(m_dataService, &InfoDataService::webCommentsStatusChanged, this, [this](const QString &status) {
+        if (m_webCommentActive) m_tvCommentStatus->setText(status);
+    });
+    connect(m_dataService, &InfoDataService::webCommentReceived, this, [this](const QString &body) {
+        if (!m_webCommentActive || !m_tvCommentEnabled->isChecked() || m_tvCommentScene.isEmpty() || currentSceneName()!=m_tvCommentScene) return;
+        const auto ngWords = m_commentSpeechNgWords->text().split(QRegularExpression(QStringLiteral("[,，、]")), Qt::SkipEmptyParts);
+        for (const auto &word : ngWords) if (!word.trimmed().isEmpty() && body.contains(word.trimmed(), Qt::CaseInsensitive)) return;
+        liveInfoState().appendFlowComment(body);
+    });
     connect(m_tvCommentClient, &NicoLiveClient::statusChanged, this, [this](const QString &status) {
         m_tvCommentStatus->setText(status);
     });
@@ -1412,6 +1428,17 @@ void KanachinInfoDock::exportStationSchedule()
 void KanachinInfoDock::startTvComments()
 {
     const QString room = m_tvCommentRoom->text().trimmed();
+    if (m_tvCommentSource->currentIndex()==1) {
+        stopTvComments();
+        if (!m_tvCommentEnabled->isChecked() || !liveInfoState().snapshot().streaming || !m_dataService->isRunning()) {
+            m_tvCommentStatus->setText(QStringLiteral("配信中・情報取得中に公開表示を有効にしてください"));
+            return;
+        }
+        m_webCommentActive=true;
+        updateTvComments();
+        return;
+    }
+    stopTvComments();
     if (!m_tvCommentEnabled->isChecked() || !liveInfoState().snapshot().streaming
         || !QRegularExpression(QStringLiteral("^lv[0-9]{5,15}$")).match(room).hasMatch()) {
         m_tvCommentStatus->setText(QStringLiteral("配信中に自分の番組IDを指定し、公開表示を有効化してください"));
@@ -1426,6 +1453,8 @@ void KanachinInfoDock::startTvComments()
 
 void KanachinInfoDock::stopTvComments()
 {
+    m_webCommentActive=false;
+    if (m_dataService) m_dataService->setWebCommentsEnabled(false);
     liveInfoState().setFlowCommentsEnabled(false);
     m_tvCommentScene.clear();
     if (m_tvCommentClient) m_tvCommentClient->disconnectFromLive();
@@ -1475,20 +1504,23 @@ bool KanachinInfoDock::ensureTvCommentOverlay()
 
 void KanachinInfoDock::updateTvComments()
 {
-    if (!m_tvCommentClient || m_tvCommentClient->liveId().isEmpty()) return;
+    if (!m_webCommentActive && (!m_tvCommentClient || m_tvCommentClient->liveId().isEmpty())) return;
     const auto state = liveInfoState().snapshot();
     const QString scene = currentSceneName();
     if (!m_tvCommentEnabled->isChecked() || !state.streaming || state.earthquake.level > 0
         || !state.earthquakeFeedHealthy || scene.isEmpty() || scene == m_emergencySceneSelector->currentData().toString()) {
+        if (m_webCommentActive) m_dataService->setWebCommentsEnabled(false);
         liveInfoState().setFlowCommentsEnabled(false);
         m_tvCommentScene.clear();
         return;
     }
     if (scene != m_tvCommentScene) {
+        if (m_webCommentActive) m_dataService->setWebCommentsEnabled(false);
         liveInfoState().setFlowCommentsEnabled(false);
         m_tvCommentScene.clear();
     }
     if (!ensureTvCommentOverlay()) {
+        if (m_webCommentActive) m_dataService->setWebCommentsEnabled(false);
         liveInfoState().setFlowCommentsEnabled(false);
         m_tvCommentScene.clear();
         m_tvCommentStatus->setText(QStringLiteral("コメント表示ソースを配置できません"));
@@ -1496,6 +1528,7 @@ void KanachinInfoDock::updateTvComments()
     }
     m_tvCommentScene = scene;
     liveInfoState().setFlowCommentsEnabled(true);
+    if (m_webCommentActive) m_dataService->setWebCommentsEnabled(true);
 }
 
 QString KanachinInfoDock::currentSceneName() const

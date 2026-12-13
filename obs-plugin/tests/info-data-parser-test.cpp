@@ -249,6 +249,23 @@ int main()
         && CasterVoice::rate(CasterVoice::News) < CasterVoice::rate(CasterVoice::Sports), "caster profile speech rate ordering");
     ok &= require(CasterVoice::intensityReading(QStringLiteral("6強")) == QStringLiteral("6きょう"), "explicit intensity reading");
     ok &= require(CasterVoice::sample(CasterVoice::Disaster).contains(QStringLiteral("訓練")), "disaster preview explicitly marked as training");
+    QList<ApprovedWebComment> webRows;
+    QJsonObject webItem{{"id","12345678-1234-4321-8765-123456789abc"},{"text",QStringLiteral("確認済み")},{"approvedAt",now-1000}};
+    QJsonObject webRoot{{"schema",1},{"status","ok"},{"observedAt",now},{"items",QJsonArray{webItem}}};
+    auto webPayload=[&](){return QJsonDocument(webRoot).toJson(QJsonDocument::Compact);};
+    ok &= require(WebCommentFeed::parse(webPayload(),now,webRows) && webRows.size()==1, "approved web comment feed");
+    WebCommentFeed feed;
+    ok &= require(feed.accept(webRows,now).isEmpty(), "initial backlog is not displayed");
+    ok &= require(feed.accept(webRows,now+1000).isEmpty(), "duplicate comment not displayed");
+    webItem.insert("id","22345678-1234-4321-8765-123456789abc");
+    webRoot.insert("items",QJsonArray{webItem});
+    ok &= require(WebCommentFeed::parse(webPayload(),now,webRows) && feed.accept(webRows,now).size()==1, "new approved comment displayed once");
+    ok &= require(!WebCommentFeed::parse(webPayload(),now+10000,webRows), "expired feed rejected");
+    webRoot.insert("items",QJsonArray{webItem,webItem});
+    ok &= require(!WebCommentFeed::parse(webPayload(),now,webRows), "duplicate IDs rejected");
+    webItem.insert("text","https://example.com");
+    webRoot.insert("items",QJsonArray{webItem});
+    ok &= require(!WebCommentFeed::parse(webPayload(),now,webRows), "unsafe comment rejected");
     if (!ok)
         return 1;
 

@@ -109,6 +109,8 @@ InfoDataService::InfoDataService(QObject *parent)
 	: QObject(parent), m_network()
 {
 	m_weatherTimer.setInterval(30 * 60 * 1000);
+	m_webCommentsTimer.setInterval(3000);
+	connect(&m_webCommentsTimer, &QTimer::timeout, this, &InfoDataService::refreshWebComments);
     m_earthquakeTimer.setInterval(60 * 1000);
     connect(&m_earthquakeTimer, &QTimer::timeout, this, &InfoDataService::refreshEarthquakes);
     connect(&m_weatherTimer, &QTimer::timeout, this, &InfoDataService::refreshNationwideWeather);
@@ -158,6 +160,7 @@ void InfoDataService::stop()
 		return;
 
 	m_running = false;
+	setWebCommentsEnabled(false);
 	m_weatherTimer.stop();
     m_earthquakeTimer.stop();
     ++m_disasterGeneration;
@@ -197,6 +200,8 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 		const QString nextBase = rankingUrl.toString(QUrl::FullyEncoded);
 		if (nextBase != m_rankingApiBaseUrl) {
 			++m_reviewedAiGeneration;
+			++m_webCommentsGeneration;
+			m_webCommentFeed.reset();
 			clearReviewedAi();
 			liveInfoState().setOfficialGifts({});
 			m_rankingApiBaseUrl = nextBase;
@@ -219,7 +224,7 @@ void InfoDataService::setStatus(const QString &text)
 }
 
 void InfoDataService::request(const QUrl &url, qsizetype maxBytes,
-			      SuccessHandler success, FailureHandler failure)
+			      SuccessHandler success, FailureHandler failure, bool sameOriginOnly)
 {
 	if (!url.isValid() || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0
 	    || url.host().isEmpty()) {
@@ -231,7 +236,7 @@ void InfoDataService::request(const QUrl &url, qsizetype maxBytes,
 	networkRequest.setHeader(QNetworkRequest::UserAgentHeader,
 				 QStringLiteral("KANACHIN-LIVE-INFO-OBS/0.1"));
 	networkRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-				    QNetworkRequest::NoLessSafeRedirectPolicy);
+				    sameOriginOnly ? QNetworkRequest::SameOriginRedirectPolicy : QNetworkRequest::NoLessSafeRedirectPolicy);
 	networkRequest.setTransferTimeout(kRequestTimeoutMs);
 
 	QNetworkReply *reply = m_network.get(networkRequest);
@@ -264,6 +269,47 @@ void InfoDataService::request(const QUrl &url, qsizetype maxBytes,
 			}
 			success(*body);
 		});
+}
+
+void InfoDataService::setWebCommentsEnabled(bool enabled)
+{
+    enabled = enabled && m_running;
+    if (enabled == m_webCommentsEnabled) return;
+    m_webCommentsEnabled = enabled;
+    ++m_webCommentsGeneration;
+    m_webCommentFeed.reset();
+    if (enabled) {
+        m_webCommentsTimer.start();
+        refreshWebComments();
+    } else {
+        m_webCommentsTimer.stop();
+    }
+}
+
+void InfoDataService::refreshWebComments()
+{
+    if (!m_running || !m_webCommentsEnabled || m_webCommentsPending) return;
+    m_webCommentsPending = true;
+    const auto generation = m_webCommentsGeneration;
+    const auto fail = [this,generation](const QString &) {
+        m_webCommentsPending = false;
+        if (!m_webCommentsEnabled || generation != m_webCommentsGeneration) return;
+        m_webCommentFeed.reset();
+        liveInfoState().setFlowCommentsEnabled(false);
+        emit webCommentsStatusChanged(QStringLiteral("Web承認コメント未取得／表示停止"));
+    };
+    request(QUrl(m_rankingApiBaseUrl + QStringLiteral("/api/independent-tv?mode=comments")), 32768,
+        [this,generation,fail](const QByteArray &payload) {
+            m_webCommentsPending=false;
+            if (!m_running || !m_webCommentsEnabled || generation != m_webCommentsGeneration) return;
+            const auto now=QDateTime::currentMSecsSinceEpoch();
+            QList<ApprovedWebComment> items;
+            if (!WebCommentFeed::parse(payload,now,items)) { fail({}); return; }
+            const auto state=liveInfoState().snapshot();
+            if (!state.streaming || !state.earthquakeFeedHealthy || state.earthquake.level>0) { m_webCommentFeed.reset(); return; }
+            for (const auto &text : m_webCommentFeed.accept(items,now)) emit webCommentReceived(text);
+            emit webCommentsStatusChanged(QStringLiteral("Web承認コメント｜受信正常"));
+        }, fail, true);
 }
 
 QString InfoDataService::parseRegionalForecast(const QByteArray &payload, const QString &areaCode)

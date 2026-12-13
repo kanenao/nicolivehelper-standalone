@@ -84,6 +84,8 @@ private:
 	QLineEdit *m_tvCommentRoom = nullptr;
 	QLabel *m_tvCommentStatus = nullptr;
 	QCheckBox *m_tvCommentEnabled = nullptr;
+	QComboBox *m_tvCommentSource = nullptr;
+	bool m_webCommentActive = false;
 	QString m_tvCommentScene;
 	QLineEdit *m_cruiseRoomEdit = nullptr;
 	QComboBox *m_cruiseSceneSelector = nullptr;
