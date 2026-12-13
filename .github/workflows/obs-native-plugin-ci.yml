@@ -1,0 +1,42 @@
+name: OBS Native Plugin CI
+
+on:
+  pull_request:
+    paths:
+      - "obs-plugin/**"
+      - ".github/workflows/obs-native-plugin-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-native-plugin-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Build OBS plugin (Windows x64)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        working-directory: obs-plugin
+        run: cmake --preset windows-ci-x64
+
+      - name: Build
+        working-directory: obs-plugin
+        run: cmake --build --preset windows-ci-x64 --config RelWithDebInfo
+
+      - name: Run parser tests
+        working-directory: obs-plugin
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+
+      - name: Upload plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanachin-live-info-obs-windows-x64
+          path: obs-plugin/build_x64/rundir/RelWithDebInfo/**
+          if-no-files-found: error

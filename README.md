@@ -1,5 +1,15 @@
 # NicoLive Helper Standalone
 
+## OBS専用ネイティブプラグイン（新規開発）
+
+OBS Studioに直接インストールする独立した「KANACHIN LIVE INFO for OBS」を開発しています。今後のOBSミラー／コメント／24時間情報番組の本体はElectronアプリ内機能ではなく、C++・libobs・obs-frontend-api・Qtを使ったネイティブプラグインとします。
+
+- ソース：[`obs-plugin/`](obs-plugin/README.md)
+- 開発PR：[#4 Native OBS plugin foundation](https://github.com/kanenao/nicolivehelper-standalone/pull/4)
+- Windows x64を先行。OBSドック基盤から実装し、データ取得・情報ソース・映像ミラー・コメントソースを順番に追加します。
+- 旧Electron Browser Source版は参照用プロトタイプとして保持し、正式版へ先行統合しません。
+
+
 amano様のNew NicoLive HelperのStandalone版です。
 
 従来の使い慣れた画面デザイン、操作感をそのまま維持しつつ、独自機能としてアプリ内から動画を検索し、引用することができます。
