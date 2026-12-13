@@ -8,6 +8,7 @@
 #include "video-vote.hpp"
 #include "live-cruise.hpp"
 #include <QElapsedTimer>
+#include <QByteArray>
 
 #include <obs.h>
 
@@ -24,6 +25,8 @@ class QComboBox;
 class QListWidget;
 class QSpinBox;
 class QTimer;
+class QNetworkAccessManager;
+class QNetworkReply;
 
 class KanachinInfoDock final : public QWidget {
 public:
@@ -53,6 +56,21 @@ private:
 	void stopCruise(bool restore = true);
 	void updateCruise();
 	void exportStationSchedule();
+    void installStationPicture();
+    void updateOutputMonitor();
+    void checkLocalIngest();
+    QLabel *m_outputStatus = nullptr;
+    QLabel *m_ingestStatus = nullptr;
+    QLabel *m_pictureStatus = nullptr;
+    QCheckBox *m_ingestMonitor = nullptr;
+    QNetworkAccessManager *m_ingestNetwork = nullptr;
+    QNetworkReply *m_ingestReply = nullptr;
+    QElapsedTimer m_outputClock;
+    qint64 m_ingestLastCheck = -5000;
+    qint64 m_outputLastSample = -1;
+    quint64 m_outputLastBytes = 0;
+    bool m_outputWasActive = false;
+    QByteArray m_ingestBody;
 	QLineEdit *m_stationExportPath = nullptr;
 	QLabel *m_stationExportStatus = nullptr;
 	QCheckBox *m_sharedPollMonitor = nullptr;

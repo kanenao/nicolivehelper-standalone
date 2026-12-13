@@ -1,5 +1,6 @@
 #include "info-data-service.hpp"
 #include "earthquake-speech.hpp"
+#include "tv-output-monitor.hpp"
 
 #include <QDebug>
 #include <QDateTime>
@@ -279,6 +280,18 @@ int main()
     ok &= require(SharedTvPoll::parse(sharedPayload(),now+19000,shared) && shared.display(now+19000).contains(QStringLiteral("継続多数")), "server result verified");
     sharedRow.insert("outcome","next");sharedRoot.insert("poll",sharedRow);
     ok &= require(!SharedTvPoll::parse(sharedPayload(),now+19000,shared), "inconsistent result rejected");
+    QJsonObject tvPath{{"name","tv"},{"online",true},{"available",true},{"source",QJsonObject{{"type","rtmpConn"}}},
+        {"onlineTime",QDateTime::fromMSecsSinceEpoch(now-1000,Qt::UTC).toString(Qt::ISODateWithMs)}};
+    QJsonObject ingest{{"itemCount",1},{"pageCount",1},{"items",QJsonArray{tvPath}}};
+    auto ingestPayload=[&](){return QJsonDocument(ingest).toJson(QJsonDocument::Compact);};
+    ok &= require(TvOutput::parseLocalIngest(ingestPayload(),now)==TvOutput::Ingest::Receiving,"local RTMP received");
+    tvPath.insert("online",false);ingest.insert("items",QJsonArray{tvPath});
+    ok &= require(TvOutput::parseLocalIngest(ingestPayload(),now)==TvOutput::Ingest::Offline,"explicit offline");
+    ingest.insert("pageCount",2);
+    ok &= require(TvOutput::parseLocalIngest(ingestPayload(),now)==TvOutput::Ingest::Unknown,"incomplete page not offline");
+    ok &= require(TvOutput::fit(1280,720).scale>0.66 && TvOutput::fit(1280,720).y==0,"16:9 fit");
+    ok &= require(TvOutput::fit(1080,1920).y>0 && TvOutput::fit(0,720).scale==0,"portrait fit preserves aspect ratio");
+    ok &= require(TvOutput::bitrateKbps(0,250000,1000)==2000 && TvOutput::bitrateKbps(200,100,1000)<0,"bitrate and reset");
     if (!ok)
         return 1;
 

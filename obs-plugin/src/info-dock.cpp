@@ -30,6 +30,13 @@
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QSettings>
+#include <QApplication>
+#include <QClipboard>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QNetworkProxy>
+#include "tv-output-monitor.hpp"
 #include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -157,6 +164,38 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
     m_sharedPollStatus=makeSectionLabel(QStringLiteral("共通アンケート｜監視停止"),stationBox);
     stationLayout->addWidget(m_sharedPollStatus);
     root->addWidget(stationBox);
+    auto *outputBox=new QGroupBox(QStringLiteral("KANACHIN TV｜放送画面・映像送出"),this);
+    auto *outputLayout=new QVBoxLayout(outputBox);
+    outputLayout->addWidget(makeSectionLabel(QStringLiteral("空のOBSシーンを選択してから放送画面を配置します。既存の映像・配信設定は変更しません。"),outputBox));
+    auto *pictureButton=new QPushButton(QStringLiteral("現在の空シーンに24時間放送画面を配置"),outputBox);
+    outputLayout->addWidget(pictureButton);
+    m_pictureStatus=makeSectionLabel(QStringLiteral("放送画面：未配置"),outputBox);
+    outputLayout->addWidget(m_pictureStatus);
+    auto *copyRtmp=new QPushButton(QStringLiteral("ローカルRTMP送出先をコピー"),outputBox);
+    outputLayout->addWidget(copyRtmp);
+    outputLayout->addWidget(makeSectionLabel(QStringLiteral("OBS設定 → 配信 → カスタム：rtmp://127.0.0.1:1935/tv ／ キー空欄。専用プロファイル推奨。配信開始は手動。"),outputBox));
+    m_outputStatus=makeSectionLabel(QStringLiteral("OBS送出：停止中"),outputBox);
+    outputLayout->addWidget(m_outputStatus);
+    m_ingestMonitor=new QCheckBox(QStringLiteral("ローカルMediaMTX受信監視（5秒間隔）"),outputBox);
+    outputLayout->addWidget(m_ingestMonitor);
+    m_ingestStatus=makeSectionLabel(QStringLiteral("MediaMTX：監視停止"),outputBox);
+    outputLayout->addWidget(m_ingestStatus);
+    outputLayout->addWidget(makeSectionLabel(QStringLiteral("OBS送信とMediaMTX受信は別々の状態です。ランキングサイトでの視聴成功は別途確認してください。"),outputBox));
+    root->addWidget(outputBox);
+    m_ingestNetwork=new QNetworkAccessManager(this);
+    m_ingestNetwork->setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+    m_outputClock.start();
+    connect(pictureButton,&QPushButton::clicked,this,[this](){installStationPicture();});
+    connect(copyRtmp,&QPushButton::clicked,this,[this](){
+        QApplication::clipboard()->setText(QStringLiteral("rtmp://127.0.0.1:1935/tv"));
+    });
+    connect(m_ingestMonitor,&QCheckBox::toggled,this,[this](bool on){
+        m_ingestLastCheck=-5000;
+        if (!on) {
+            if (m_ingestReply) m_ingestReply->abort();
+            m_ingestStatus->setText(QStringLiteral("MediaMTX：監視停止"));
+        } else checkLocalIngest();
+    });
 
 	auto *settingsBox = new QGroupBox(QStringLiteral("情報取得設定"), this);
 	auto *settingsLayout = new QVBoxLayout(settingsBox);
@@ -807,6 +846,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	auto *clockTimer = new QTimer(this);
 	auto updateStationClock = [this]() {
+		updateOutputMonitor();
 		exportStationSchedule();
 		updateCruise();
 		updateTvComments();
@@ -1395,6 +1435,112 @@ void KanachinInfoDock::loadProgramSettings()
 		QStringLiteral("program/emergencyDurationMinutes"), 3).toInt());
 	m_autoStartOnStreaming->setChecked(settings.value(
 		QStringLiteral("program/autoStartOnStreaming"), true).toBool());
+}
+
+void KanachinInfoDock::installStationPicture()
+{
+    if (obs_frontend_streaming_active() || obs_frontend_recording_active() || obs_frontend_virtualcam_active()
+        || obs_frontend_replay_buffer_active() || obs_frontend_preview_program_mode_active()) {
+        m_pictureStatus->setText(QStringLiteral("配信・録画・仮想カメラ・リプレイ・スタジオモードを停止してから配置してください"));
+        return;
+    }
+    obs_source_t *sceneSource=obs_frontend_get_current_scene();
+    obs_scene_t *scene=sceneSource?obs_scene_from_source(sceneSource):nullptr;
+    obs_video_info video{};
+    if (!scene || !obs_get_video_info(&video) || !video.base_width || !video.base_height) {
+        if (sceneSource) obs_source_release(sceneSource);
+        m_pictureStatus->setText(QStringLiteral("OBSシーンまたは映像設定を確認できません"));
+        return;
+    }
+    bool occupied=false;
+    obs_scene_enum_items(scene,[](obs_scene_t *,obs_sceneitem_t *,void *param){
+        *static_cast<bool *>(param)=true;return false;
+    },&occupied);
+    if (occupied) {
+        obs_source_release(sceneSource);
+        m_pictureStatus->setText(QStringLiteral("既存ソースを保護しました。新しい空のシーンを作成してください"));
+        return;
+    }
+    const QByteArray name=(QStringLiteral("KANACHIN TV - Station - ")+QString::fromUtf8(obs_source_get_name(sceneSource))).toUtf8();
+    if (obs_source_t *existing=obs_get_source_by_name(name.constData())) {
+        obs_source_release(existing);
+        obs_source_release(sceneSource);
+        m_pictureStatus->setText(QStringLiteral("同名ソースが存在します。別の名前の空シーンを作成してください"));
+        return;
+    }
+    obs_data_t *settings=obs_data_create();
+    obs_data_set_string(settings,"title","KANACHIN TV");
+    obs_data_set_int(settings,"program_mode",BroadcastProgram::Station);
+    obs_source_t *source=obs_source_create("kanachin_live_info_overlay",name.constData(),settings,nullptr);
+    obs_data_release(settings);
+    obs_sceneitem_t *item=source?obs_scene_add(scene,source):nullptr;
+    if (item) {
+        const auto fit=TvOutput::fit(video.base_width,video.base_height);
+        vec2 pos,scale;
+        vec2_set(&pos,static_cast<float>(fit.x),static_cast<float>(fit.y));
+        vec2_set(&scale,static_cast<float>(fit.scale),static_cast<float>(fit.scale));
+        obs_sceneitem_set_alignment(item,OBS_ALIGN_LEFT|OBS_ALIGN_TOP);
+        obs_sceneitem_set_pos(item,&pos);
+        obs_sceneitem_set_scale(item,&scale);
+        obs_sceneitem_set_locked(item,true);
+    }
+    const bool installed=item!=nullptr;
+    if (source) obs_source_release(source);
+    obs_source_release(sceneSource);
+    m_pictureStatus->setText(installed?QStringLiteral("24時間放送画面を配置しました。情報取得を開始し、OBSプレビューを確認してください")
+        :QStringLiteral("放送画面の配置に失敗しました"));
+    if (installed) obs_frontend_save();
+}
+
+void KanachinInfoDock::updateOutputMonitor()
+{
+    const auto now=m_outputClock.elapsed();
+    const bool active=obs_frontend_streaming_active();
+    obs_output_t *output=active?obs_frontend_get_streaming_output():nullptr;
+    if (!output || !obs_output_active(output)) {
+        m_outputWasActive=false;
+        m_outputLastSample=-1;
+        m_outputStatus->setText(active?QStringLiteral("OBS送出：出力状態未確認"):QStringLiteral("OBS送出：停止中"));
+    } else {
+        const quint64 bytes=obs_output_get_total_bytes(output);
+        const int dropped=obs_output_get_frames_dropped(output);
+        const double kbps=m_outputWasActive?TvOutput::bitrateKbps(m_outputLastBytes,bytes,now-m_outputLastSample):-1;
+        const QString rate=kbps>=0?QString::number(kbps,'f',0)+QStringLiteral(" kbps"):QStringLiteral("計測中");
+        m_outputStatus->setText(QStringLiteral("OBS送出：%1｜ネットワーク落ちフレーム %2｜%3")
+            .arg(rate).arg(dropped).arg(obs_output_reconnecting(output)?QStringLiteral("再接続中"):QStringLiteral("送出動作中")));
+        m_outputWasActive=true;m_outputLastBytes=bytes;m_outputLastSample=now;
+    }
+    if (output) obs_output_release(output);
+    if (m_ingestMonitor->isChecked() && now-m_ingestLastCheck>=5000) checkLocalIngest();
+}
+
+void KanachinInfoDock::checkLocalIngest()
+{
+    if (!m_ingestMonitor->isChecked() || m_ingestReply) return;
+    m_ingestLastCheck=m_outputClock.elapsed();
+    m_ingestBody.clear();
+    m_ingestStatus->setText(QStringLiteral("MediaMTX：ローカル受信確認中"));
+    QNetworkRequest req{QUrl(QStringLiteral("http://127.0.0.1:9997/v3/paths/list"))};
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    req.setTransferTimeout(3000);
+    auto *reply=m_ingestNetwork->get(req);
+    m_ingestReply=reply;
+    connect(reply,&QNetworkReply::readyRead,this,[this,reply](){
+        m_ingestBody.append(reply->read(32769-m_ingestBody.size()));
+        if (m_ingestBody.size()>32768 || reply->bytesAvailable()>0) reply->abort();
+    });
+    connect(reply,&QNetworkReply::finished,this,[this,reply](){
+        m_ingestReply=nullptr;
+        if (m_ingestBody.size()<=32768) m_ingestBody.append(reply->read(32769-m_ingestBody.size()));
+        const bool valid=reply->error()==QNetworkReply::NoError && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200
+            && m_ingestBody.size()<=32768 && reply->bytesAvailable()==0;
+        const auto state=valid?TvOutput::parseLocalIngest(m_ingestBody,QDateTime::currentMSecsSinceEpoch()):TvOutput::Ingest::Unknown;
+        reply->deleteLater();m_ingestBody.clear();
+        if (!m_ingestMonitor->isChecked()) return;
+        const auto label=state==TvOutput::Ingest::Receiving?QStringLiteral("MediaMTX：tv RTMP受信中（ローカル）"):
+            state==TvOutput::Ingest::Offline?QStringLiteral("MediaMTX：tvへの送信なし"):QStringLiteral("MediaMTX：状態未取得（起動・設定を確認）");
+        m_ingestStatus->setText(label);
+    });
 }
 
 void KanachinInfoDock::exportStationSchedule()
