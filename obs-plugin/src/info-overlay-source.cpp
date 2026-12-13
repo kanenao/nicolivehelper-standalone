@@ -15,6 +15,7 @@
 #include <QMutexLocker>
 #include <QPen>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRect>
 #include <QStringList>
 #include <QTimeZone>
@@ -511,6 +512,47 @@ void overlayRender(void *opaque, gs_effect_t *effect)
 	while (gs_effect_loop(effect, "Draw"))
 		gs_draw_sprite(data->texture, 0, kOverlayWidth, kOverlayHeight);
 }
+const char *flowName(void *) { return "KANACHIN TV｜流れるコメント"; }
+void *flowCreate(obs_data_t *, obs_source_t *) { return new InfoOverlaySource(); }
+void flowTick(void *opaque, float)
+{
+    auto *data = static_cast<InfoOverlaySource *>(opaque);
+    if (!data) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QMutexLocker lock(&data->mutex);
+        if (data->lastPaintMs && now >= data->lastPaintMs && now-data->lastPaintMs < 33) return;
+        data->lastPaintMs = now;
+    }
+    const auto state = liveInfoState().snapshot();
+    QMutexLocker lock(&data->mutex);
+    // Paint once when clearing, not a full transparent texture on every idle frame.
+    if (state.flowComments.isEmpty() && data->title.isEmpty() && !data->image.isNull()) return;
+    data->title = state.flowComments.isEmpty() ? QString() : QStringLiteral("active");
+    QImage image(kOverlayWidth, kOverlayHeight, QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    if (!state.flowComments.isEmpty()) {
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing);
+        QFont font(QStringLiteral("Meiryo"));
+        font.setPixelSize(44);
+        font.setBold(true);
+        const QFontMetrics metrics(font);
+        for (const auto &row : state.flowComments) {
+            if (row.lane < 0 || row.lane >= FlowComments::LaneCount || now < row.at || now-row.at >= FlowComments::Lifetime) continue;
+            const qreal x = 1920.0 - static_cast<qreal>(now-row.at)*FlowComments::Speed/1000.0;
+            const qreal y = 155.0 + row.lane*72.0;
+            QPainterPath path;
+            path.addText(x, y, font, metrics.elidedText(row.text, Qt::ElideRight, FlowComments::MaxWidth));
+            p.setPen(QPen(QColor("#15202b"), 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::white);
+            p.drawPath(path);
+        }
+    }
+    data->image = std::move(image);
+    data->dirty = true;
+}
+
 } // namespace
 
 
@@ -789,4 +831,14 @@ void register_info_overlay_source()
 	vote.create = voteCreate;
 	vote.get_properties = nullptr;
 	obs_register_source(&vote);
+
+	obs_source_info flow = info;
+	flow.id = "kanachin_tv_flow_comments";
+	flow.get_name = flowName;
+	flow.create = flowCreate;
+	flow.get_defaults = nullptr;
+	flow.get_properties = nullptr;
+	flow.update = nullptr;
+	flow.video_tick = flowTick;
+	obs_register_source(&flow);
 }

@@ -20,6 +20,7 @@ void LiveInfoState::setEarthquake(const EarthquakeReport &value, bool healthy)
     QMutexLocker lock(&m_mutex);
     m_state.earthquake = value;
     m_state.earthquakeFeedHealthy = healthy;
+	if (value.level > 0) m_flowComments.clear();
 }
 
 void LiveInfoState::setWeather(const QString &value)
@@ -75,6 +76,23 @@ void LiveInfoState::setVideoVote(const QString &value, qint64 expiresAt)
 	m_state.videoVoteExpiresAt = expiresAt;
 }
 
+void LiveInfoState::setFlowCommentsEnabled(bool enabled)
+{
+    QMutexLocker lock(&m_mutex);
+    m_flowCommentsEnabled = enabled;
+    if (!enabled) m_flowComments.clear();
+}
+
+void LiveInfoState::appendFlowComment(const QString &text)
+{
+    QMutexLocker lock(&m_mutex);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto &quake = m_state.earthquake;
+    const qint64 ttl = quake.severe() ? 900000 : 300000;
+    if (!m_flowCommentsEnabled || !m_state.streaming || (quake.level > 0 && quake.reportedAt > 0 && now-quake.reportedAt < ttl)) return;
+    m_flowComments.append(text, now);
+}
+
 void LiveInfoState::setComments(const QStringList &value)
 {
 	QMutexLocker lock(&m_mutex);
@@ -91,6 +109,7 @@ void LiveInfoState::setStreaming(bool value)
 {
 	QMutexLocker lock(&m_mutex);
 	m_state.streaming = value;
+	if (!value) { m_flowCommentsEnabled = false; m_flowComments.clear(); }
 }
 
 LiveInfoSnapshot LiveInfoState::snapshot() const
@@ -110,6 +129,8 @@ LiveInfoSnapshot LiveInfoState::snapshot() const
     if (result.earthquake.reportedAt <= 0 || now < result.earthquake.reportedAt ||
         now - result.earthquake.reportedAt >= duration)
         result.earthquake = {};
+    if (result.streaming && m_flowCommentsEnabled && result.earthquake.level == 0)
+        result.flowComments = m_flowComments.visible(now);
     return result;
 }
 

@@ -52,6 +52,10 @@ private:
 	void startCruise();
 	void stopCruise(bool restore = true);
 	void updateCruise();
+	void startTvComments();
+	void stopTvComments();
+	void updateTvComments();
+	bool ensureTvCommentOverlay();
 	bool advanceCruise();
 	QString currentSceneName() const;
 	bool attachVideoRequestSource(const VideoRequest &request);
@@ -71,6 +75,11 @@ private:
 	InfoDataService *m_dataService = nullptr;
 	NicoLiveClient *m_nicoClient = nullptr;
 	NicoLiveClient *m_cruiseVoteClient = nullptr;
+	NicoLiveClient *m_tvCommentClient = nullptr;
+	QLineEdit *m_tvCommentRoom = nullptr;
+	QLabel *m_tvCommentStatus = nullptr;
+	QCheckBox *m_tvCommentEnabled = nullptr;
+	QString m_tvCommentScene;
 	QLineEdit *m_cruiseRoomEdit = nullptr;
 	QComboBox *m_cruiseSceneSelector = nullptr;
 	QComboBox *m_cruisePlatform = nullptr;

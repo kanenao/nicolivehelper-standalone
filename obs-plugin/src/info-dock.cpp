@@ -248,6 +248,25 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
     cruiseControls->addWidget(m_cruiseStop);
     cruiseLayout->addLayout(cruiseControls);
     root->addWidget(cruiseBox);
+    auto *tvCommentBox = new QGroupBox(QStringLiteral("KANACHIN TV｜流れるコメント"), this);
+    auto *tvCommentLayout = new QVBoxLayout(tvCommentBox);
+    m_tvCommentRoom = new QLineEdit(tvCommentBox);
+    m_tvCommentRoom->setPlaceholderText(QStringLiteral("自分のニコ生番組ID（lv...）"));
+    tvCommentLayout->addWidget(m_tvCommentRoom);
+    m_tvCommentEnabled = new QCheckBox(QStringLiteral("自分の番組のコメントを放送画面に流す（公開表示）"), tvCommentBox);
+    tvCommentLayout->addWidget(m_tvCommentEnabled);
+    auto *tvCommentStart = new QPushButton(QStringLiteral("コメント受信開始"), tvCommentBox);
+    auto *tvCommentStop = new QPushButton(QStringLiteral("受信停止・画面消去"), tvCommentBox);
+    tvCommentLayout->addWidget(tvCommentStart);
+    tvCommentLayout->addWidget(tvCommentStop);
+    m_tvCommentStatus = makeSectionLabel(QStringLiteral("待機中｜配信中に有効化して受信開始"), tvCommentBox);
+    tvCommentLayout->addWidget(m_tvCommentStatus);
+    root->addWidget(tvCommentBox);
+    connect(tvCommentStart, &QPushButton::clicked, this, [this]() { startTvComments(); });
+    connect(tvCommentStop, &QPushButton::clicked, this, [this]() { stopTvComments(); });
+    connect(m_tvCommentEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!enabled) stopTvComments();
+    });
     connect(cruiseAdd, &QPushButton::clicked, this, [this]() { addCruiseScene(); });
     connect(cruiseRemove, &QPushButton::clicked, this, [this]() {
         if (!m_cruiseRunning && m_cruiseScenes->currentRow() >= 0) delete m_cruiseScenes->takeItem(m_cruiseScenes->currentRow());
@@ -460,6 +479,24 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_dataService = new InfoDataService(this);
 	m_nicoClient = new NicoLiveClient(this);
     m_cruiseVoteClient = new NicoLiveClient(this);
+    m_tvCommentClient = new NicoLiveClient(this);
+    connect(m_tvCommentClient, &NicoLiveClient::statusChanged, this, [this](const QString &status) {
+        m_tvCommentStatus->setText(status);
+    });
+    connect(m_tvCommentClient, &NicoLiveClient::broadcastEnded, this, [this]() { stopTvComments(); });
+    // Dedicated own-room receiver. Do not connect its HLS URL to an OBS source.
+    connect(m_tvCommentClient, &NicoLiveClient::commentReceived, this, [this](const QString &display) {
+        if (!m_tvCommentEnabled->isChecked() || m_tvCommentScene.isEmpty()) return;
+        const qsizetype split = display.indexOf(QChar(0xff1a));
+        if (split < 0) return;
+        const QString body = display.mid(split+1).trimmed();
+        const auto ngWords = m_commentSpeechNgWords->text().split(QRegularExpression(QStringLiteral("[,，、]")), Qt::SkipEmptyParts);
+        for (const auto &word : ngWords) {
+            const QString ng = word.trimmed();
+            if (!ng.isEmpty() && body.contains(ng, Qt::CaseInsensitive)) return;
+        }
+        liveInfoState().appendFlowComment(body);
+    });
     // Own-room comment receiver only: never connect its video URL signal.
     connect(m_cruiseVoteClient, &NicoLiveClient::identifiedCommentReceived, this, [this](const QString &id, const QString &content) {
         if (m_cruiseRunning && m_cruiseVote.active())
@@ -727,6 +764,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	auto *clockTimer = new QTimer(this);
 	auto updateStationClock = [this]() {
 		updateCruise();
+		updateTvComments();
 		updateEarthquakeSpeech();
 		m_clockLabel->setText(
 			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
@@ -752,6 +790,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 KanachinInfoDock::~KanachinInfoDock()
 {
+	stopTvComments();
 	stopCruise(false);
 	if (m_nicoClient)
 		m_nicoClient->disconnectFromLive();
@@ -1310,6 +1349,95 @@ void KanachinInfoDock::loadProgramSettings()
 		QStringLiteral("program/autoStartOnStreaming"), true).toBool());
 }
 
+void KanachinInfoDock::startTvComments()
+{
+    const QString room = m_tvCommentRoom->text().trimmed();
+    if (!m_tvCommentEnabled->isChecked() || !liveInfoState().snapshot().streaming
+        || !QRegularExpression(QStringLiteral("^lv[0-9]{5,15}$")).match(room).hasMatch()) {
+        m_tvCommentStatus->setText(QStringLiteral("配信中に自分の番組IDを指定し、公開表示を有効化してください"));
+        return;
+    }
+    m_tvCommentClient->disconnectFromLive();
+    liveInfoState().setFlowCommentsEnabled(false);
+    m_tvCommentScene.clear();
+    m_tvCommentClient->connectToLive(room);
+    updateTvComments();
+}
+
+void KanachinInfoDock::stopTvComments()
+{
+    liveInfoState().setFlowCommentsEnabled(false);
+    m_tvCommentScene.clear();
+    if (m_tvCommentClient) m_tvCommentClient->disconnectFromLive();
+    if (m_tvCommentStatus) m_tvCommentStatus->setText(QStringLiteral("コメント表示停止"));
+}
+
+bool KanachinInfoDock::ensureTvCommentOverlay()
+{
+    obs_source_t *sceneSource = obs_frontend_get_current_scene();
+    if (!sceneSource) return false;
+    obs_scene_t *scene = obs_scene_from_source(sceneSource);
+    obs_video_info video{};
+    if (!scene || !obs_get_video_info(&video) || !video.base_width || !video.base_height) {
+        obs_source_release(sceneSource);
+        return false;
+    }
+    const char *name = "KANACHIN TV - Flow Comments";
+    obs_sceneitem_t *item = obs_scene_find_source(scene, name);
+    if (item) {
+        obs_source_t *source = obs_sceneitem_get_source(item);
+        const bool usable = source && QString::fromUtf8(obs_source_get_id(source)) == QStringLiteral("kanachin_tv_flow_comments") && obs_sceneitem_visible(item);
+        obs_source_release(sceneSource);
+        return usable;
+    }
+    obs_source_t *source = obs_get_source_by_name(name);
+    if (!source) source = obs_source_create("kanachin_tv_flow_comments", name, nullptr, nullptr);
+    if (!source || QString::fromUtf8(obs_source_get_id(source)) != QStringLiteral("kanachin_tv_flow_comments")) {
+        if (source) obs_source_release(source);
+        obs_source_release(sceneSource);
+        return false;
+    }
+    item = obs_scene_add(scene, source);
+    if (item) {
+        vec2 position, scale;
+        vec2_set(&position, 0.0f, 0.0f);
+        vec2_set(&scale, static_cast<float>(video.base_width)/1920.0f, static_cast<float>(video.base_height)/1080.0f);
+        obs_sceneitem_set_alignment(item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+        obs_sceneitem_set_pos(item, &position);
+        obs_sceneitem_set_scale(item, &scale);
+        obs_sceneitem_set_order(item, OBS_ORDER_MOVE_TOP);
+    }
+    const bool attached = item != nullptr;
+    obs_source_release(source);
+    obs_source_release(sceneSource);
+    return attached;
+}
+
+void KanachinInfoDock::updateTvComments()
+{
+    if (!m_tvCommentClient || m_tvCommentClient->liveId().isEmpty()) return;
+    const auto state = liveInfoState().snapshot();
+    const QString scene = currentSceneName();
+    if (!m_tvCommentEnabled->isChecked() || !state.streaming || state.earthquake.level > 0
+        || scene.isEmpty() || scene == m_emergencySceneSelector->currentData().toString()) {
+        liveInfoState().setFlowCommentsEnabled(false);
+        m_tvCommentScene.clear();
+        return;
+    }
+    if (scene != m_tvCommentScene) {
+        liveInfoState().setFlowCommentsEnabled(false);
+        m_tvCommentScene.clear();
+    }
+    if (!ensureTvCommentOverlay()) {
+        liveInfoState().setFlowCommentsEnabled(false);
+        m_tvCommentScene.clear();
+        m_tvCommentStatus->setText(QStringLiteral("コメント表示ソースを配置できません"));
+        return;
+    }
+    m_tvCommentScene = scene;
+    liveInfoState().setFlowCommentsEnabled(true);
+}
+
 QString KanachinInfoDock::currentSceneName() const
 {
     obs_source_t *source = obs_frontend_get_current_scene();
@@ -1597,7 +1725,7 @@ void KanachinInfoDock::updateEarthquakeSpeech()
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
-	if (!streaming) { stopCruise(); cancelVideoVote(); }
+	if (!streaming) { stopTvComments(); stopCruise(); cancelVideoVote(); }
     if (m_casterVoice) m_casterVoice->setEnabled(!streaming && !m_casterVoice->currentData().toString().isEmpty());
     if (m_casterPreview) m_casterPreview->setEnabled(!streaming && m_commentSpeech->hasJapaneseVoice());
     if (streaming && m_commentSpeech) m_commentSpeech->stop();

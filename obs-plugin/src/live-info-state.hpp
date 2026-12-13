@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include <QList>
+#include "flow-comments.hpp"
 
 struct ReviewedAiItem {
 	QString platform;
@@ -67,6 +68,7 @@ struct LiveInfoSnapshot {
 	QList<OfficialGiftStanding> officialGifts;
 	qint64 officialGiftsExpiresAt = 0;
 	QStringList comments;
+	QList<FlowComment> flowComments;
 	QString videoVote;
 	qint64 videoVoteExpiresAt = 0;
 	bool streaming = false;
@@ -84,6 +86,8 @@ public:
 	void setReviewedAi(const QStringList &value, const QList<ReviewedAiItem> &items = {}, qint64 expiresAt = 0, const QList<ReviewedArticle> &articles = {});
 	void setOfficialGifts(const QList<OfficialGiftStanding> &items, qint64 expiresAt = 0);
 	void setVideoVote(const QString &value, qint64 expiresAt = 0);
+	void setFlowCommentsEnabled(bool enabled);
+	void appendFlowComment(const QString &text);
 	void setComments(const QStringList &value);
 	void setServiceStatus(const QString &value);
 	void setStreaming(bool value);
@@ -92,6 +96,8 @@ public:
 private:
 	mutable QMutex m_mutex;
 	LiveInfoSnapshot m_state;
+	FlowComments m_flowComments;
+	bool m_flowCommentsEnabled = false;
 };
 
 LiveInfoState &liveInfoState();

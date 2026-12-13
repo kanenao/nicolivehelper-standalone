@@ -1,6 +1,7 @@
 #include "video-request-queue.hpp"
 #include "video-vote.hpp"
 #include "live-cruise.hpp"
+#include "flow-comments.hpp"
 
 #include <QDebug>
 #include <QDir>
@@ -105,6 +106,18 @@ int main()
     ok &= require(CruisePolicy::nextIndex(-1,2)==0 && CruisePolicy::nextIndex(1,2)==0 && CruisePolicy::nextIndex(0,0)==-1, "rotation wrap and empty list");
     vote.begin(QStringLiteral("123456"), 1000, 10);
     ok &= require(vote.remaining(1000)==10 && vote.remaining(11000)==0, "ten second runoff deadline");
+    FlowComments flow;
+    ok &= require(!flow.append(QStringLiteral("1 123456"),1000), "poll commands excluded from flow");
+    for (int i=0;i<FlowComments::LaneCount;++i)
+        ok &= require(flow.append(QStringLiteral("テストコメント"),1000), "available lanes accept comments");
+    ok &= require(!flow.append(QStringLiteral("overflow"),1001), "comment flood is dropped");
+    ok &= require(!flow.append(QStringLiteral("early"),3999), "same lane spacing");
+    ok &= require(flow.append(QStringLiteral("next"),4000), "lane reuse after spacing");
+    ok &= require(flow.visible(8000).size()==1, "expired comments not replayed");
+    flow.clear();
+    ok &= require(flow.visible(8001).isEmpty(), "stop removes comments");
+    ok &= require(flow.append(QString(100,QChar('a')),9000) && flow.visible(9000).first().text.size()==81, "comment length bound");
+    ok &= require(flow.append(QStringLiteral("clock reset"),1000) && flow.visible(1000).size()==1, "clock rollback clears stale comments");
 	if (!ok)
 		return 1;
 	qInfo() << "PASS: video request validation, queue ordering, persistence-safe entries and limits";
