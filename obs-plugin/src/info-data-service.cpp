@@ -110,6 +110,8 @@ InfoDataService::InfoDataService(QObject *parent)
 {
 	m_weatherTimer.setInterval(30 * 60 * 1000);
 	m_webCommentsTimer.setInterval(3000);
+	m_sharedPollTimer.setInterval(3000);
+	connect(&m_sharedPollTimer, &QTimer::timeout, this, &InfoDataService::refreshSharedPoll);
 	connect(&m_webCommentsTimer, &QTimer::timeout, this, &InfoDataService::refreshWebComments);
     m_earthquakeTimer.setInterval(60 * 1000);
     connect(&m_earthquakeTimer, &QTimer::timeout, this, &InfoDataService::refreshEarthquakes);
@@ -161,6 +163,7 @@ void InfoDataService::stop()
 
 	m_running = false;
 	setWebCommentsEnabled(false);
+	setSharedPollEnabled(false);
 	m_weatherTimer.stop();
     m_earthquakeTimer.stop();
     ++m_disasterGeneration;
@@ -202,6 +205,9 @@ void InfoDataService::configure(const QString &areaCode, const QString &newsFeed
 			++m_reviewedAiGeneration;
 			++m_webCommentsGeneration;
 			m_webCommentFeed.reset();
+			++m_sharedPollGeneration;
+			m_sharedPoll={};
+			m_sharedPollHealthy=false;
 			clearReviewedAi();
 			liveInfoState().setOfficialGifts({});
 			m_rankingApiBaseUrl = nextBase;
@@ -310,6 +316,54 @@ void InfoDataService::refreshWebComments()
             for (const auto &text : m_webCommentFeed.accept(items,now)) emit webCommentReceived(text);
             emit webCommentsStatusChanged(QStringLiteral("Web承認コメント｜受信正常"));
         }, fail, true);
+}
+
+void InfoDataService::setSharedPollEnabled(bool enabled)
+{
+    enabled=enabled && m_running;
+    if (enabled==m_sharedPollEnabled) return;
+    m_sharedPollEnabled=enabled;
+    ++m_sharedPollGeneration;
+    m_sharedPoll={};
+    m_sharedPollHealthy=false;
+    if (enabled) { m_sharedPollTimer.start(); refreshSharedPoll(); }
+    else m_sharedPollTimer.stop();
+}
+
+QString InfoDataService::sharedPollText() const
+{
+    if (!m_sharedPollEnabled) return QStringLiteral("共通アンケート｜監視停止");
+    const auto state=liveInfoState().snapshot();
+    if (!state.streaming || !state.earthquakeFeedHealthy || state.earthquake.level>0)
+        return QStringLiteral("共通アンケート｜防災優先・表示停止");
+    if (!m_sharedPollHealthy) return QStringLiteral("共通アンケート｜未取得／停止中");
+    return m_sharedPoll.display(QDateTime::currentMSecsSinceEpoch());
+}
+
+void InfoDataService::refreshSharedPoll()
+{
+    if (!m_running || !m_sharedPollEnabled || m_sharedPollPending) return;
+    const auto state=liveInfoState().snapshot();
+    if (!state.streaming || !state.earthquakeFeedHealthy || state.earthquake.level>0) {
+        m_sharedPoll={}; m_sharedPollHealthy=false; return;
+    }
+    m_sharedPollPending=true;
+    const auto generation=m_sharedPollGeneration;
+    const auto failed=[this,generation](const QString &) {
+        m_sharedPollPending=false;
+        if (generation!=m_sharedPollGeneration) return;
+        m_sharedPoll={}; m_sharedPollHealthy=false;
+    };
+    request(QUrl(m_rankingApiBaseUrl+QStringLiteral("/api/independent-tv?mode=poll")),4096,
+        [this,generation,failed](const QByteArray &payload) {
+            m_sharedPollPending=false;
+            if (!m_running || !m_sharedPollEnabled || generation!=m_sharedPollGeneration) return;
+            const auto current=liveInfoState().snapshot();
+            if (!current.streaming || !current.earthquakeFeedHealthy || current.earthquake.level>0) { failed({}); return; }
+            SharedTvPoll poll;
+            if (!SharedTvPoll::parse(payload,QDateTime::currentMSecsSinceEpoch(),poll)) { failed({}); return; }
+            m_sharedPoll=poll; m_sharedPollHealthy=true;
+        },failed,true);
 }
 
 QString InfoDataService::parseRegionalForecast(const QByteArray &payload, const QString &areaCode)

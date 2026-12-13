@@ -152,6 +152,10 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
         if (enabled) exportStationSchedule();
         else m_stationExportStatus->setText(QStringLiteral("予定表の更新を停止しました"));
     });
+        m_sharedPollMonitor=new QCheckBox(QStringLiteral("Web共通アンケートの結果を監視（読取専用）"),stationBox);
+    stationLayout->addWidget(m_sharedPollMonitor);
+    m_sharedPollStatus=makeSectionLabel(QStringLiteral("共通アンケート｜監視停止"),stationBox);
+    stationLayout->addWidget(m_sharedPollStatus);
     root->addWidget(stationBox);
 
 	auto *settingsBox = new QGroupBox(QStringLiteral("情報取得設定"), this);
@@ -806,6 +810,9 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 		exportStationSchedule();
 		updateCruise();
 		updateTvComments();
+		const auto pollState=liveInfoState().snapshot();
+		m_dataService->setSharedPollEnabled(m_sharedPollMonitor->isChecked() && pollState.streaming && pollState.earthquakeFeedHealthy && pollState.earthquake.level==0);
+		m_sharedPollStatus->setText(m_sharedPollMonitor->isChecked() && (!pollState.earthquakeFeedHealthy || pollState.earthquake.level>0) ? QStringLiteral("共通アンケート｜防災優先・表示停止") : m_dataService->sharedPollText());
 		updateEarthquakeSpeech();
 		m_clockLabel->setText(
 			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
@@ -1818,7 +1825,7 @@ void KanachinInfoDock::updateEarthquakeSpeech()
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
-	if (!streaming) { stopTvComments(); stopCruise(); cancelVideoVote(); }
+	if (!streaming) { m_dataService->setSharedPollEnabled(false); stopTvComments(); stopCruise(); cancelVideoVote(); }
     if (m_casterVoice) m_casterVoice->setEnabled(!streaming && !m_casterVoice->currentData().toString().isEmpty());
     if (m_casterPreview) m_casterPreview->setEnabled(!streaming && m_commentSpeech->hasJapaneseVoice());
     if (streaming && m_commentSpeech) m_commentSpeech->stop();

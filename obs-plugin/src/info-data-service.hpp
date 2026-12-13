@@ -8,6 +8,7 @@
 #include <functional>
 #include "live-info-state.hpp"
 #include "web-comment-feed.hpp"
+#include "shared-tv-poll.hpp"
 
 class QUrl;
 
@@ -21,6 +22,8 @@ public:
 	void stop();
 	bool isRunning() const { return m_running; }
 	void setWebCommentsEnabled(bool enabled);
+	void setSharedPollEnabled(bool enabled);
+	QString sharedPollText() const;
 	void configure(const QString &areaCode, const QString &newsFeedUrl, const QString &rankingApiBaseUrl);
 
 	QString areaCode() const { return m_areaCode; }
@@ -58,6 +61,13 @@ private:
 	void request(const QUrl &url, qsizetype maxBytes, SuccessHandler success, FailureHandler failure, bool sameOriginOnly = false);
 	void refreshWeather();
 	void refreshWebComments();
+	void refreshSharedPoll();
+	QTimer m_sharedPollTimer;
+	SharedTvPoll m_sharedPoll;
+	bool m_sharedPollEnabled = false;
+	bool m_sharedPollPending = false;
+	bool m_sharedPollHealthy = false;
+	quint64 m_sharedPollGeneration = 0;
 	WebCommentFeed m_webCommentFeed;
 	QTimer m_webCommentsTimer;
 	bool m_webCommentsEnabled = false;

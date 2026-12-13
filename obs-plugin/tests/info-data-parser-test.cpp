@@ -266,6 +266,19 @@ int main()
     webItem.insert("text","https://example.com");
     webRoot.insert("items",QJsonArray{webItem});
     ok &= require(!WebCommentFeed::parse(webPayload(),now,webRows), "unsafe comment rejected");
+    SharedTvPoll shared;
+    QJsonObject sharedRow{{"id","12345678-1234-4321-8765-123456789abc"},{"openedAt",now-1000},{"closesAt",now+19000},{"phase","open"},{"yes",3},{"no",2},{"outcome",QJsonValue(QJsonValue::Null)}};
+    QJsonObject sharedRoot{{"schema",1},{"status","ok"},{"observedAt",now},{"poll",sharedRow}};
+    auto sharedPayload=[&](){return QJsonDocument(sharedRoot).toJson(QJsonDocument::Compact);};
+    ok &= require(SharedTvPoll::parse(sharedPayload(),now,shared) && shared.yes==3 && shared.display(now).contains(QStringLiteral("19秒")), "shared poll counts and countdown");
+    ok &= require(!SharedTvPoll::parse(sharedPayload(),now+7000,shared), "stale shared poll rejected");
+    sharedRow.insert("phase","closed");
+    sharedRow.insert("outcome","continue");
+    sharedRoot.insert("observedAt",now+19000);
+    sharedRoot.insert("poll",sharedRow);
+    ok &= require(SharedTvPoll::parse(sharedPayload(),now+19000,shared) && shared.display(now+19000).contains(QStringLiteral("継続多数")), "server result verified");
+    sharedRow.insert("outcome","next");sharedRoot.insert("poll",sharedRow);
+    ok &= require(!SharedTvPoll::parse(sharedPayload(),now+19000,shared), "inconsistent result rejected");
     if (!ok)
         return 1;
 
