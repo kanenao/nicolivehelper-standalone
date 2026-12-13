@@ -219,9 +219,21 @@ QImage renderBroadcast(const QString &title, const LiveInfoSnapshot &state, Broa
         const QColor red("#b52733");
         p.fillRect(QRect(32, 132, 1270, 82), red);
         broadcastText(p, QRect(60, 137, 1200, 70), QStringLiteral("地震情報｜緊急特別番組"), 43, white, true);
-        broadcastText(p, QRect(76, 245, 1180, 120), QStringLiteral("最大震度 %1").arg(state.earthquake.intensity), 84, red, true);
-        broadcastText(p, QRect(76, 380, 1180, 200), state.earthquake.text(), 52, ink, true);
-        broadcastText(p, QRect(76, 594, 1180, 180), QStringLiteral("身の安全を確保し、気象庁・自治体の最新情報を確認してください。\nこれは観測された地震情報です。緊急地震速報ではありません。"), 35, ink);
+        const auto &quake = state.earthquake;
+        const auto stamp = [](qint64 ms) {
+            return QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::utc()).toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("MM/dd HH:mm:ss"));
+        };
+        broadcastText(p, QRect(76, 232, 1180, 48), QStringLiteral("気象庁発表｜観測された地震情報（予測ではありません）"), 29, ink, true);
+        p.fillRect(QRect(72, 294, 418, 182), red);
+        broadcastText(p, QRect(98, 302, 360, 50), QStringLiteral("最大震度"), 35, white, true);
+        broadcastText(p, QRect(98, 358, 360, 106), quake.intensity, 88, white, true);
+        broadcastText(p, QRect(520, 294, 720, 55), QStringLiteral("震源地"), 32, ink);
+        broadcastText(p, QRect(520, 352, 720, 118), quake.region.isEmpty() ? QStringLiteral("未発表") : quake.region, 54, ink, true);
+        broadcastText(p, QRect(78, 492, 1180, 52), QStringLiteral("発生：%1 JST").arg(stamp(quake.occurredAt)), 34, ink, true);
+        broadcastText(p, QRect(78, 546, 1180, 52), QStringLiteral("発表：%1 JST｜M %2").arg(stamp(quake.reportedAt), quake.magnitude.isEmpty() ? QStringLiteral("未発表") : quake.magnitude), 34, ink);
+        p.fillRect(QRect(72, 610, 1180, 65), state.earthquakeFeedHealthy ? QColor("#23567b") : QColor("#8a4b13"));
+        broadcastText(p, QRect(92, 610, 1140, 65), state.earthquakeFeedHealthy ? QStringLiteral("公開地震情報｜60秒間隔で取得") : QStringLiteral("通信異常：最新情報を確認できません"), 30, white, true);
+        broadcastText(p, QRect(78, 695, 1180, 136), QStringLiteral("揺れを感じた地域では身の安全を確保してください。\n最新の地震・津波情報は気象庁・自治体で確認してください。\n緊急地震速報ではありません。"), 32, ink);
     } else if (mode == Weather && !state.nationwideWeather.isEmpty()) {
         broadcastText(p, QRect(72, 230, 1180, 68), QStringLiteral("全国の天気｜主要10地域"), 42, blue, true);
         const int page = headlineIndex(seconds, 2);
@@ -648,7 +660,8 @@ void tickerTick(void *opaque, float seconds)
         data->dirty = true;
         return;
     }
-	const bool fixedVote = state.earthquake.level == 0 && !state.videoVote.isEmpty();
+	const bool fixedQuake = state.earthquake.level > 0;
+	const bool fixedVote = !fixedQuake && !state.videoVote.isEmpty();
 	const QString nextText = tickerMessage(state, data->includeComments);
 	if (nextText != data->text) {
 		data->text = nextText;
@@ -668,11 +681,11 @@ void tickerTick(void *opaque, float seconds)
 	painter.setBrush(background);
 	painter.drawRoundedRect(QRect(0, 0, kTickerWidth, kTickerHeight), 12, 12);
 
-	painter.setBrush(QColor(QStringLiteral("#176a9d")));
+	painter.setBrush(fixedQuake ? QColor(QStringLiteral("#b52733")) : QColor(QStringLiteral("#176a9d")));
 	painter.drawRoundedRect(QRect(18, 18, 190, 76), 9, 9);
 	painter.setPen(Qt::white);
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 25, QFont::Bold));
-	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, fixedVote ? QStringLiteral("視聴者投票") : QStringLiteral("情報更新"));
+	painter.drawText(QRect(28, 18, 170, 76), Qt::AlignCenter, fixedQuake ? QStringLiteral("地震情報") : fixedVote ? QStringLiteral("視聴者投票") : QStringLiteral("情報更新"));
 
 	painter.setFont(QFont(QStringLiteral("Meiryo"), 27, QFont::DemiBold));
 	const QFontMetrics metrics(painter.font());
@@ -682,7 +695,7 @@ void tickerTick(void *opaque, float seconds)
 	painter.save();
 	painter.setClipRect(QRect(220, 0, 1400, kTickerHeight));
 	painter.setPen(QColor(QStringLiteral("#ffffff")));
-	if (fixedVote)
+	if (fixedVote || fixedQuake)
         broadcastText(painter, QRect(230, 8, 1380, 96), data->text, 34, QColor(Qt::white), true);
     else
         painter.drawText(QRect(static_cast<int>(data->offset), 12, textWidth + 20, 88),
