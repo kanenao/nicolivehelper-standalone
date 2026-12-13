@@ -5,7 +5,7 @@
 class VideoVote {
 public:
     enum Result { Pending, Continue, Skip };
-    void begin(const QString &code, qint64 now) { m_code=code; m_end=now+20000; m_votes.clear(); }
+    void begin(const QString &code, qint64 now, int seconds = 20) { m_code=code; m_end=now+qBound(5, seconds, 60)*1000; m_votes.clear(); }
     void cancel() { m_code.clear(); m_end=0; m_votes.clear(); }
     bool active() const { return !m_code.isEmpty(); }
     QString code() const { return m_code; }

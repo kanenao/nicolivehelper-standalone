@@ -219,6 +219,42 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	nicoLayout->addWidget(speechBox);
 	root->addWidget(nicoBox);
 
+    auto *cruiseBox = new QGroupBox(QStringLiteral("KANACHIN TV｜LIVEクルーズ"), this);
+    auto *cruiseLayout = new QVBoxLayout(cruiseBox);
+    m_cruiseRoomEdit = new QLineEdit(cruiseBox);
+    m_cruiseRoomEdit->setPlaceholderText(QStringLiteral("投票を受ける自分のニコ生番組ID（lv...）"));
+    cruiseLayout->addWidget(m_cruiseRoomEdit);
+    m_cruisePlatform = new QComboBox(cruiseBox);
+    m_cruisePlatform->addItems({QStringLiteral("ニコニコ"), QStringLiteral("Kick")});
+    cruiseLayout->addWidget(m_cruisePlatform);
+    m_cruiseSceneSelector = new QComboBox(cruiseBox);
+    cruiseLayout->addWidget(m_cruiseSceneSelector);
+    m_cruiseRights = new QCheckBox(QStringLiteral("このシーンの配信者の許可・再放送条件を確認済み"), cruiseBox);
+    cruiseLayout->addWidget(m_cruiseRights);
+    auto *cruiseAdd = new QPushButton(QStringLiteral("許諾済みシーンを追加"), cruiseBox);
+    cruiseLayout->addWidget(cruiseAdd);
+    m_cruiseScenes = new QListWidget(cruiseBox);
+    m_cruiseScenes->setMaximumHeight(140);
+    cruiseLayout->addWidget(m_cruiseScenes);
+    auto *cruiseRemove = new QPushButton(QStringLiteral("選択シーンを削除"), cruiseBox);
+    cruiseLayout->addWidget(cruiseRemove);
+    m_cruiseStatus = makeSectionLabel(QStringLiteral("待機中｜60秒巡回・20秒投票。シーンと自分の番組IDを登録"), cruiseBox);
+    cruiseLayout->addWidget(m_cruiseStatus);
+    auto *cruiseControls = new QHBoxLayout();
+    m_cruiseStart = new QPushButton(QStringLiteral("クルーズ開始"), cruiseBox);
+    m_cruiseStop = new QPushButton(QStringLiteral("停止・通常番組に戻る"), cruiseBox);
+    m_cruiseStop->setEnabled(false);
+    cruiseControls->addWidget(m_cruiseStart);
+    cruiseControls->addWidget(m_cruiseStop);
+    cruiseLayout->addLayout(cruiseControls);
+    root->addWidget(cruiseBox);
+    connect(cruiseAdd, &QPushButton::clicked, this, [this]() { addCruiseScene(); });
+    connect(cruiseRemove, &QPushButton::clicked, this, [this]() {
+        if (!m_cruiseRunning && m_cruiseScenes->currentRow() >= 0) delete m_cruiseScenes->takeItem(m_cruiseScenes->currentRow());
+    });
+    connect(m_cruiseStart, &QPushButton::clicked, this, [this]() { startCruise(); });
+    connect(m_cruiseStop, &QPushButton::clicked, this, [this]() { stopCruise(); });
+
 	auto *videoBox = new QGroupBox(QStringLiteral("動画リクエスト｜自動再生キュー"), this);
 	auto *videoLayout = new QVBoxLayout(videoBox);
 	videoLayout->addWidget(new QLabel(QStringLiteral("動画タイトル（空欄ならファイル名を使用）"), videoBox));
@@ -423,6 +459,15 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	m_dataService = new InfoDataService(this);
 	m_nicoClient = new NicoLiveClient(this);
+    m_cruiseVoteClient = new NicoLiveClient(this);
+    // Own-room comment receiver only: never connect its video URL signal.
+    connect(m_cruiseVoteClient, &NicoLiveClient::identifiedCommentReceived, this, [this](const QString &id, const QString &content) {
+        if (m_cruiseRunning && m_cruiseVote.active())
+            m_cruiseVote.vote(id, content, m_cruiseClock.elapsed());
+    });
+    connect(m_cruiseVoteClient, &NicoLiveClient::broadcastEnded, this, [this]() {
+        if (m_cruiseRunning) stopCruise();
+    });
 	m_nicoLiveIdEdit->setText(settings.value(QStringLiteral("niconico/lastLiveId")).toString());
 	m_commentSpeechEnabled->setChecked(settings.value(QStringLiteral("niconico/tts/enabled"), false).toBool());
 	m_earthquakeSpeechEnabled->setChecked(settings.value(QStringLiteral("station/earthquakeSpeech"), true).toBool());
@@ -494,6 +539,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	connect(m_videoPlaybackTimer, &QTimer::timeout, this, &KanachinInfoDock::updateVideoPlayback);
 
 	connect(nicoConnectButton, &QPushButton::clicked, this, [this]() {
+		if (m_cruiseRunning) return;
 		const QString liveId = m_nicoLiveIdEdit->text().trimmed();
 		QSettings settings(QStringLiteral("KANACHIN"), QStringLiteral("LiveInfoOBS"));
 		settings.setValue(QStringLiteral("niconico/lastLiveId"), liveId);
@@ -644,6 +690,11 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	connect(m_dataService, &InfoDataService::earthquakeChanged, this,
         [this](const QString &text, bool severe) {
             if (severe && !text.isEmpty()) {
+                if (m_cruiseRunning) {
+                    const QString emergency = m_cruiseEmergencyScene;
+                    stopCruise();
+                    applyScene(emergency);
+                }
                 if (m_videoIsPlaying) stopVideoRequest();
                 handleAlerts(QStringList{text});
             }
@@ -675,6 +726,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	auto *clockTimer = new QTimer(this);
 	auto updateStationClock = [this]() {
+		updateCruise();
 		updateEarthquakeSpeech();
 		m_clockLabel->setText(
 			QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 60 * 60).toString(QStringLiteral("yyyy/MM/dd HH:mm:ss")));
@@ -700,6 +752,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 KanachinInfoDock::~KanachinInfoDock()
 {
+	stopCruise(false);
 	if (m_nicoClient)
 		m_nicoClient->disconnectFromLive();
 	stopVideoRequest();
@@ -935,6 +988,7 @@ bool KanachinInfoDock::attachVideoRequestSource(const VideoRequest &request)
 
 void KanachinInfoDock::playNextVideoRequest()
 {
+	if (m_cruiseRunning) { m_videoStatusLabel->setText(QStringLiteral("クルーズ中は動画キューを開始できません")); return; }
 	cancelVideoVote();
 	if (liveInfoState().snapshot().earthquake.severe()) {
 		stopVideoRequest();
@@ -1013,14 +1067,14 @@ void KanachinInfoDock::cancelVideoVote()
     if (m_videoVoteLabel) m_videoVoteLabel->setText(QStringLiteral("アンケート待機中"));
 }
 
-bool KanachinInfoDock::ensureVideoVoteOverlay()
+bool KanachinInfoDock::ensureVideoVoteOverlay(bool cruise)
 {
     obs_source_t *sceneSource = obs_frontend_get_current_scene();
     if (!sceneSource) return false;
     obs_scene_t *scene = obs_scene_from_source(sceneSource);
     obs_video_info video{};
     if (!scene || !obs_get_video_info(&video) || !video.base_width || !video.base_height
-        || !m_videoRequestSource || !obs_scene_find_source(scene, obs_source_get_name(m_videoRequestSource))) {
+        || (!cruise && (!m_videoRequestSource || !obs_scene_find_source(scene, obs_source_get_name(m_videoRequestSource))))) {
         obs_source_release(sceneSource);
         return false;
     }
@@ -1058,6 +1112,7 @@ bool KanachinInfoDock::ensureVideoVoteOverlay()
 
 void KanachinInfoDock::updateVideoVote()
 {
+	if (m_cruiseRunning) return;
     const auto snapshot = liveInfoState().snapshot();
     if (!m_videoVoteEnabled || !m_videoVoteEnabled->isChecked() || !snapshot.streaming
         || snapshot.earthquake.severe() || !m_videoIsPlaying || !m_videoRequestSource
@@ -1152,6 +1207,7 @@ void KanachinInfoDock::refreshSceneChoices()
 {
 	const QString selectedProgramScene = m_programSceneSelector->currentData().toString();
 	const QString selectedEmergencyScene = m_emergencySceneSelector->currentData().toString();
+	const QString selectedCruiseScene = m_cruiseSceneSelector->currentData().toString();
 	QStringList scenes;
 	obs_enum_sources(collectObsScenes, &scenes);
 	scenes.removeDuplicates();
@@ -1161,12 +1217,16 @@ void KanachinInfoDock::refreshSceneChoices()
 
 	m_programSceneSelector->clear();
 	m_emergencySceneSelector->clear();
+	m_cruiseSceneSelector->clear();
 	m_emergencySceneSelector->addItem(QStringLiteral("速報シーン未設定"), QString());
 	for (const QString &scene : scenes) {
 		m_programSceneSelector->addItem(scene, scene);
+		m_cruiseSceneSelector->addItem(scene, scene);
 		m_emergencySceneSelector->addItem(scene, scene);
 	}
 
+	const int cruiseIndex = m_cruiseSceneSelector->findData(selectedCruiseScene);
+	if (cruiseIndex >= 0) m_cruiseSceneSelector->setCurrentIndex(cruiseIndex);
 	const int programIndex = m_programSceneSelector->findData(selectedProgramScene);
 	if (programIndex >= 0)
 		m_programSceneSelector->setCurrentIndex(programIndex);
@@ -1250,8 +1310,151 @@ void KanachinInfoDock::loadProgramSettings()
 		QStringLiteral("program/autoStartOnStreaming"), true).toBool());
 }
 
+QString KanachinInfoDock::currentSceneName() const
+{
+    obs_source_t *source = obs_frontend_get_current_scene();
+    if (!source) return {};
+    const QString name = QString::fromUtf8(obs_source_get_name(source));
+    obs_source_release(source);
+    return name;
+}
+
+void KanachinInfoDock::addCruiseScene()
+{
+    if (m_cruiseRunning || !m_cruiseRights->isChecked() || m_cruiseScenes->count() >= 30) {
+        m_cruiseStatus->setText(QStringLiteral("停止中に許諾確認して追加してください（最大30件）"));
+        return;
+    }
+    const QString scene = m_cruiseSceneSelector->currentData().toString();
+    if (scene.isEmpty()) return;
+    for (int i=0; i<m_cruiseScenes->count(); ++i)
+        if (m_cruiseScenes->item(i)->data(Qt::UserRole).toString() == scene) return;
+    auto *item = new QListWidgetItem(m_cruisePlatform->currentText() + QStringLiteral("｜") + scene, m_cruiseScenes);
+    item->setData(Qt::UserRole, scene);
+    m_cruiseRights->setChecked(false);
+}
+
+void KanachinInfoDock::startCruise()
+{
+    if (m_cruiseRunning) return;
+    const auto state = liveInfoState().snapshot();
+    const QString room = m_cruiseRoomEdit->text().trimmed();
+    const QString emergency = m_emergencySceneSelector->currentData().toString();
+    const QString previous = currentSceneName();
+    if (!state.streaming || !m_dataService->isRunning() || !state.earthquakeFeedHealthy || state.earthquake.severe()
+        || emergency.isEmpty() || previous.isEmpty()
+        || !QRegularExpression(QStringLiteral("^lv[0-9]{5,15}$")).match(room).hasMatch()
+        || m_cruiseScenes->count() < 2 || !m_nicoClient->liveId().isEmpty()) {
+        m_cruiseStatus->setText(QStringLiteral("開始条件：OBS配信中・地震情報正常・防災シーン設定・許諾済み2件以上・自分の番組ID・通常ミラー停止"));
+        return;
+    }
+    QStringList scenes;
+    for (int i=0; i<m_cruiseScenes->count(); ++i) {
+        const QString name = m_cruiseScenes->item(i)->data(Qt::UserRole).toString();
+        if (name == previous || name == emergency) {
+            m_cruiseStatus->setText(QStringLiteral("通常番組・防災シーンは巡回対象と分けてください"));
+            return;
+        }
+        scenes.append(name);
+    }
+    stopVideoRequest();
+    if (m_programScheduler.isRunning()) stopProgram();
+    m_cruiseReturnScene = previous;
+    m_cruiseEmergencyScene = emergency;
+    m_cruisePlaylist = scenes;
+    m_cruiseIndex = -1;
+    m_cruiseClock.start();
+    m_cruiseRunning = true;
+    m_cruiseStart->setEnabled(false);
+    m_cruiseStop->setEnabled(true);
+    m_cruiseVoteClient->connectToLive(room);
+    advanceCruise();
+}
+
+void KanachinInfoDock::stopCruise(bool restore)
+{
+    if (!m_cruiseRunning) return;
+    m_cruiseRunning = false;
+    m_cruiseVote.cancel();
+    liveInfoState().setVideoVote({});
+    m_cruiseVoteClient->disconnectFromLive();
+    if (restore && !m_cruiseReturnScene.isEmpty()) applyScene(m_cruiseReturnScene);
+    m_cruiseStart->setEnabled(true);
+    m_cruiseStop->setEnabled(false);
+    m_cruiseStatus->setText(QStringLiteral("クルーズ停止｜通常番組へ"));
+    m_cruisePlaylist.clear();
+    m_cruiseIndex = -1;
+}
+
+bool KanachinInfoDock::advanceCruise()
+{
+    m_cruiseVote.cancel();
+    liveInfoState().setVideoVote({});
+    m_cruiseRetried = false;
+    m_cruiseIndex = CruisePolicy::nextIndex(m_cruiseIndex, static_cast<int>(m_cruisePlaylist.size()));
+    if (m_cruiseIndex < 0 || !applyScene(m_cruisePlaylist.at(m_cruiseIndex))) {
+        stopCruise();
+        return false;
+    }
+    m_cruiseStayStart = m_cruiseClock.elapsed();
+    return true;
+}
+
+void KanachinInfoDock::updateCruise()
+{
+    if (!m_cruiseRunning) return;
+    const auto state = liveInfoState().snapshot();
+    if (state.earthquake.severe()) {
+        const QString emergency = m_cruiseEmergencyScene;
+        stopCruise();
+        applyScene(emergency);
+        return;
+    }
+    if (!state.streaming || !state.earthquakeFeedHealthy || !m_dataService->isRunning()) {
+        stopCruise();
+        return;
+    }
+    if (m_cruiseIndex < 0 || currentSceneName() != m_cruisePlaylist.at(m_cruiseIndex)) {
+        stopCruise(false); // Do not fight a manual scene change.
+        return;
+    }
+    const qint64 now = m_cruiseClock.elapsed();
+    const QString current = m_cruisePlaylist.at(m_cruiseIndex).left(80);
+    if (!ensureVideoVoteOverlay(true)) {
+        stopCruise();
+        m_cruiseStatus->setText(QStringLiteral("クルーズ停止：投票画面を配置できません"));
+        return;
+    }
+    if (!m_cruiseVote.active() && CruisePolicy::pollDue(now-m_cruiseStayStart)) {
+        m_cruiseVote.begin(QString::number(QRandomGenerator::global()->bounded(100000, 1000000)), now);
+    }
+    if (m_cruiseVote.active() && m_cruiseVote.remaining(now) == 0) {
+        const auto result = CruisePolicy::decide(m_cruiseVote.yes(), m_cruiseVote.no(), m_cruiseRetried);
+        m_cruiseVote.cancel();
+        if (result == CruisePolicy::Next) { advanceCruise(); return; }
+        if (result == CruisePolicy::Retry) {
+            m_cruiseRetried = true;
+            m_cruiseVote.begin(QString::number(QRandomGenerator::global()->bounded(100000, 1000000)), now, 10);
+        } else {
+            m_cruiseRetried = false;
+            m_cruiseStayStart = now;
+        }
+    }
+    QString label;
+    if (m_cruiseVote.active()) {
+        label = QStringLiteral("LIVEクルーズ｜%1｜1 %2 継続 %3票／2 %2 次へ %4票｜残り%5秒")
+            .arg(current, m_cruiseVote.code()).arg(m_cruiseVote.yes()).arg(m_cruiseVote.no()).arg(m_cruiseVote.remaining(now));
+    } else {
+        const int left = static_cast<int>(qMax<qint64>(0, (CruisePolicy::stayMs-(now-m_cruiseStayStart)+999)/1000));
+        label = QStringLiteral("LIVEクルーズ｜%1｜滞在残り%2秒").arg(current).arg(left);
+    }
+    liveInfoState().setVideoVote(label);
+    m_cruiseStatus->setText(label);
+}
+
 void KanachinInfoDock::startProgram()
 {
+	if (m_cruiseRunning) stopCruise();
 	QVector<ProgramSlot> playlistEntries;
 	for (int index = 0; index < m_programPlaylist->count(); ++index) {
 		const QListWidgetItem *item = m_programPlaylist->item(index);
@@ -1394,7 +1597,7 @@ void KanachinInfoDock::updateEarthquakeSpeech()
 void KanachinInfoDock::setStreamingState(bool streaming)
 {
 	liveInfoState().setStreaming(streaming);
-	if (!streaming) cancelVideoVote();
+	if (!streaming) { stopCruise(); cancelVideoVote(); }
     if (m_casterVoice) m_casterVoice->setEnabled(!streaming && !m_casterVoice->currentData().toString().isEmpty());
     if (m_casterPreview) m_casterPreview->setEnabled(!streaming && m_commentSpeech->hasJapaneseVoice());
     if (streaming && m_commentSpeech) m_commentSpeech->stop();

@@ -6,6 +6,7 @@
 #include "caster-voice.hpp"
 #include "video-request-queue.hpp"
 #include "video-vote.hpp"
+#include "live-cruise.hpp"
 #include <QElapsedTimer>
 
 #include <obs.h>
@@ -46,7 +47,13 @@ private:
 	void updateVideoPlayback();
 	void updateVideoVote();
 	void cancelVideoVote();
-	bool ensureVideoVoteOverlay();
+	bool ensureVideoVoteOverlay(bool cruise = false);
+	void addCruiseScene();
+	void startCruise();
+	void stopCruise(bool restore = true);
+	void updateCruise();
+	bool advanceCruise();
+	QString currentSceneName() const;
 	bool attachVideoRequestSource(const VideoRequest &request);
 	void clearVideoRequestSource();
 	void refreshSceneChoices();
@@ -63,6 +70,24 @@ private:
 
 	InfoDataService *m_dataService = nullptr;
 	NicoLiveClient *m_nicoClient = nullptr;
+	NicoLiveClient *m_cruiseVoteClient = nullptr;
+	QLineEdit *m_cruiseRoomEdit = nullptr;
+	QComboBox *m_cruiseSceneSelector = nullptr;
+	QComboBox *m_cruisePlatform = nullptr;
+	QCheckBox *m_cruiseRights = nullptr;
+	QListWidget *m_cruiseScenes = nullptr;
+	QLabel *m_cruiseStatus = nullptr;
+	QPushButton *m_cruiseStart = nullptr;
+	QPushButton *m_cruiseStop = nullptr;
+	QElapsedTimer m_cruiseClock;
+	VideoVote m_cruiseVote;
+	QStringList m_cruisePlaylist;
+	QString m_cruiseReturnScene;
+	QString m_cruiseEmergencyScene;
+	int m_cruiseIndex = -1;
+	qint64 m_cruiseStayStart = 0;
+	bool m_cruiseRunning = false;
+	bool m_cruiseRetried = false;
 	obs_source_t *m_nicoMediaSource = nullptr;
 	obs_source_t *m_videoRequestSource = nullptr;
 	VideoRequestQueue m_videoQueue;

@@ -1,5 +1,6 @@
 #include "video-request-queue.hpp"
 #include "video-vote.hpp"
+#include "live-cruise.hpp"
 
 #include <QDebug>
 #include <QDir>
@@ -95,6 +96,15 @@ int main()
     ok &= require(vote.result(80000) == VideoVote::Continue, "tie continues");
     vote.cancel();
     ok &= require(!vote.active() && vote.result(90000) == VideoVote::Pending, "cancel removes votes");
+    ok &= require(!CruisePolicy::pollDue(39999) && CruisePolicy::pollDue(40000), "poll opens after forty seconds of sixty second stay");
+    ok &= require(CruisePolicy::decide(0,0,false) == CruisePolicy::Next, "cruise no votes advances");
+    ok &= require(CruisePolicy::decide(4,3,false) == CruisePolicy::Extend, "cruise extends on majority");
+    ok &= require(CruisePolicy::decide(3,4,false) == CruisePolicy::Next, "cruise skip majority");
+    ok &= require(CruisePolicy::decide(2,2,false) == CruisePolicy::Retry, "cruise tie gets one runoff");
+    ok &= require(CruisePolicy::decide(2,2,true) == CruisePolicy::Next, "second tie advances");
+    ok &= require(CruisePolicy::nextIndex(-1,2)==0 && CruisePolicy::nextIndex(1,2)==0 && CruisePolicy::nextIndex(0,0)==-1, "rotation wrap and empty list");
+    vote.begin(QStringLiteral("123456"), 1000, 10);
+    ok &= require(vote.remaining(1000)==10 && vote.remaining(11000)==0, "ten second runoff deadline");
 	if (!ok)
 		return 1;
 	qInfo() << "PASS: video request validation, queue ordering, persistence-safe entries and limits";
