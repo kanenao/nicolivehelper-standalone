@@ -34,5 +34,10 @@ int main()
             return 1;
         }
     }
+    if (BroadcastProgram::scheduledSlotAt(0).from != 0 || BroadcastProgram::scheduledSlotAt(359).to != 360 ||
+        BroadcastProgram::scheduledSlotAt(360).mode != BroadcastProgram::Weather ||
+        BroadcastProgram::scheduledSlotAt(600).mode != BroadcastProgram::Ranking ||
+        BroadcastProgram::scheduledSlotAt(780).mode != BroadcastProgram::Bulletins ||
+        BroadcastProgram::scheduledSlotAt(900).from != 900) return 1;
     return 0;
 }

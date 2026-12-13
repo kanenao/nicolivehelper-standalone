@@ -52,6 +52,11 @@ private:
 	void startCruise();
 	void stopCruise(bool restore = true);
 	void updateCruise();
+	void exportStationSchedule();
+	QLineEdit *m_stationExportPath = nullptr;
+	QLabel *m_stationExportStatus = nullptr;
+	QCheckBox *m_stationExportEnabled = nullptr;
+	qint64 m_stationLastExport = 0;
 	void startTvComments();
 	void stopTvComments();
 	void updateTvComments();

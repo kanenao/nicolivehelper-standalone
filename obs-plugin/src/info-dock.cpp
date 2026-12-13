@@ -30,6 +30,10 @@
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QSettings>
+#include <QSaveFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QScrollArea>
 #include <QStringList>
 #include <QTimer>
@@ -126,7 +130,29 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 	m_stationScheduleLabel = makeSectionLabel(QStringLiteral("編成を計算中"), stationBox);
 	stationLayout->addWidget(m_stationScheduleLabel);
 	stationLayout->addWidget(makeSectionLabel(QStringLiteral("OBSの24時間情報番組ソースで「24時間無人放送局」を選ぶと、この編成で表示します。配信開始はOBS側で操作してください。"), stationBox));
-	root->addWidget(stationBox);
+	    m_stationExportPath = new QLineEdit(stationBox);
+    m_stationExportPath->setPlaceholderText(QStringLiteral("番組表JSONの保存先（任意）"));
+    m_stationExportPath->setReadOnly(true);
+    stationLayout->addWidget(m_stationExportPath);
+    auto *exportChoose = new QPushButton(QStringLiteral("番組表JSONの保存先を選択"), stationBox);
+    stationLayout->addWidget(exportChoose);
+    m_stationExportEnabled = new QCheckBox(QStringLiteral("ランキング連携用の予定番組表を30秒ごとに出力"), stationBox);
+    stationLayout->addWidget(m_stationExportEnabled);
+    m_stationExportStatus = makeSectionLabel(QStringLiteral("出力停止中｜映像の送出状態とは別の予定表です"), stationBox);
+    stationLayout->addWidget(m_stationExportStatus);
+    connect(exportChoose, &QPushButton::clicked, this, [this]() {
+        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("予定番組表の保存先"), QStringLiteral("kanachin-tv-schedule.json"), QStringLiteral("JSON (*.json)"));
+        if (path.isEmpty() || !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) return;
+        m_stationExportPath->setText(path);
+        m_stationLastExport = 0;
+        if (m_stationExportEnabled->isChecked()) exportStationSchedule();
+    });
+    connect(m_stationExportEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+        m_stationLastExport = 0;
+        if (enabled) exportStationSchedule();
+        else m_stationExportStatus->setText(QStringLiteral("予定表の更新を停止しました"));
+    });
+    root->addWidget(stationBox);
 
 	auto *settingsBox = new QGroupBox(QStringLiteral("情報取得設定"), this);
 	auto *settingsLayout = new QVBoxLayout(settingsBox);
@@ -763,6 +789,7 @@ KanachinInfoDock::KanachinInfoDock(QWidget *parent) : QWidget(parent)
 
 	auto *clockTimer = new QTimer(this);
 	auto updateStationClock = [this]() {
+		exportStationSchedule();
 		updateCruise();
 		updateTvComments();
 		updateEarthquakeSpeech();
@@ -1347,6 +1374,41 @@ void KanachinInfoDock::loadProgramSettings()
 		QStringLiteral("program/emergencyDurationMinutes"), 3).toInt());
 	m_autoStartOnStreaming->setChecked(settings.value(
 		QStringLiteral("program/autoStartOnStreaming"), true).toBool());
+}
+
+void KanachinInfoDock::exportStationSchedule()
+{
+    if (!m_stationExportEnabled || !m_stationExportEnabled->isChecked() || !m_stationExportPath) return;
+    const QString path = m_stationExportPath->text();
+    if (path.isEmpty()) { m_stationExportStatus->setText(QStringLiteral("保存先を指定してください")); return; }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_stationLastExport > 0 && now >= m_stationLastExport && now-m_stationLastExport < 30000) return;
+    m_stationLastExport = now;
+    QJsonArray schedule;
+    qint64 cursor = now / 1000;
+    for (int i=0; i<48; ++i) {
+        const auto slot = BroadcastProgram::scheduledSlotAt(cursor);
+        QString title;
+        switch (slot.mode) {
+        case BroadcastProgram::News: title=QStringLiteral("ニュース"); break;
+        case BroadcastProgram::Weather: title=QStringLiteral("全国天気予報"); break;
+        case BroadcastProgram::Ranking: title=QStringLiteral("AI配信情報・ランキング"); break;
+        default: title=QStringLiteral("防災情報"); break;
+        }
+        schedule.append(QJsonObject{{QStringLiteral("title"),title},{QStringLiteral("from"),static_cast<qint64>(slot.from*1000)},
+            {QStringLiteral("to"),static_cast<qint64>(slot.to*1000)},{QStringLiteral("kind"),QStringLiteral("normal")}});
+        cursor=slot.to;
+    }
+    const QJsonObject payload{{QStringLiteral("title"),QStringLiteral("KANACHIN TV")},
+        {QStringLiteral("schedule"),schedule},{QStringLiteral("generatedAt"),now},
+        {QStringLiteral("scheduleSource"),QStringLiteral("obs-planned-clock")}};
+    QSaveFile file(path);
+    const QByteArray bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit()) {
+        m_stationExportStatus->setText(QStringLiteral("予定番組表の保存に失敗しました"));
+        return;
+    }
+    m_stationExportStatus->setText(QStringLiteral("予定番組表を保存しました｜%1 JST").arg(QDateTime::fromMSecsSinceEpoch(now).toOffsetFromUtc(32400).toString(QStringLiteral("HH:mm:ss"))));
 }
 
 void KanachinInfoDock::startTvComments()

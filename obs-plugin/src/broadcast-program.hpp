@@ -33,6 +33,17 @@ constexpr Slot stationSlotAt(std::int64_t unixSeconds)
     if (phase < 780) return {Ranking, Bulletins, 780 - phase};
     return {Bulletins, News, 900 - phase};
 }
+// Shared Web/OBS quarter-hour clock. Unix seconds, exactly aligned to JST quarter hours.
+struct ScheduledSlot { Mode mode; std::int64_t from; std::int64_t to; };
+constexpr ScheduledSlot scheduledSlotAt(std::int64_t seconds)
+{
+    const auto phase=(seconds%900+900)%900;
+    const auto base=seconds-phase;
+    if (phase<360) return {News,base,base+360};
+    if (phase<600) return {Weather,base+360,base+600};
+    if (phase<780) return {Ranking,base+600,base+780};
+    return {Bulletins,base+780,base+900};
+}
 constexpr int headlineIndex(std::int64_t seconds, int count)
 {
     if (count <= 0) return -1;

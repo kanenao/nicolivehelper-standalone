@@ -196,3 +196,7 @@ OBS SDK、Qt6、OBS依存ライブラリは buildspec.json に固定したバー
 ## 旧Electronプロトタイプ
 
 feature/obs-nico-mirror / PR #3 は、OBS Browser Source連携の試作として参照用に保持します。今後の本体開発・機能移植先はこの obs-plugin/ のネイティブ実装です。旧プロトタイプをネイティブ版の完成品として扱ったり、mainへ先行統合したりしません。
+
+
+## Web独立放送との予定番組表共通化
+OBSの15分固定編成とランキング側Web独立放送の共通時計（JST毎時00/15/30/45分、6分ニュース・4分天気・3分AI配信情報・2分防災）を定義。OBSドックで保存先を選択して有効化した場合のみ、現在枠を含む48枠の予定表JSONを30秒間隔でQSaveFileにより原子的に更新。ランキングのstatus-bridge.mjsのINDEPENDENT_TV_METADATA_FILEで参照可能。これは予定表であり、現在のOBSシーン・LIVE状態・緊急割込み・クルーズの実測ではない。保存先と有効化は再起動時に再設定。認証トークン・映像URL・個人情報は書き出さない。Web側との実機連携は未検証。
