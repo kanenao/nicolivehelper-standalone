@@ -28,14 +28,15 @@ Source: "..\dist\stage\kanachin-nicolive\data\*"; DestDir: "{app}\data"; Flags: 
 [Code]
 var
   ObsPage: TInputDirWizardPage;
-  ModernLayout: Boolean;
+  ModernLayout, ObsValidated: Boolean;
 
 function RunningOBS(): Boolean;
-var WMI, Processes: Variant;
+var Locator, WMI, Processes: Variant;
 begin
   Result := True;
   try
-    WMI := GetObject('winmgmts:\\.\root\cimv2');
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    WMI := Locator.ConnectServer('.', 'root\cimv2');
     Processes := WMI.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name="obs64.exe" OR Name="obs32.exe"');
     Result := Processes.Count > 0;
   except
@@ -80,6 +81,7 @@ begin
   Result := True;
   if CurPageID <> ObsPage.ID then Exit;
   Result := False;
+  ObsValidated := False;
   if not FileExists(ObsExe(ObsPage.Values[0])) then begin
     MsgBox('OBS Studio の obs64.exe が見つかりません。OBS Studio のフォルダーを指定してください。', mbError, MB_OK); Exit;
   end;
@@ -96,12 +98,16 @@ begin
   end;
   if Copy(V,1,6) <> '31.1.1' then
     if MsgBox('開発基準は OBS 31.1.1 です。検出されたバージョン: ' + V + #13#10 + 'このバージョンの互換性は未検証です。続行しますか？', mbConfirmation, MB_YESNO) <> IDYES then Exit;
+  ObsValidated := True;
   Result := True;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if not ObsValidated then begin
+    Result := 'OBS Studio の確認が必要です。通常のインストール画面で実行してください。'; Exit;
+  end;
   if RunningOBS() then begin
     Result := 'OBS Studio が起動中、または終了状態を確認できません。OBSを閉じてから再試行してください。'; Exit;
   end;
