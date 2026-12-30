@@ -1,0 +1,5 @@
+.deps/
+build_x64/
+build_core/
+dist/
+*.user
