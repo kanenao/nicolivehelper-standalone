@@ -31,9 +31,9 @@ $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if ($iscc) { $compiler = $iscc.Source } else { $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
 if (-not (Test-Path -LiteralPath $compiler)) { throw "Inno Setup 6 is missing from the build machine." }
 Run $compiler @("installer\setup.iss")
-$setup = Join-Path $dist "KANACHIN-NicoLive-Multi-Viewer-v0.1.1-Setup-x64.exe"
+$setup = Join-Path $dist "KANACHIN-NicoLive-Multi-Viewer-v0.1.2-Setup-x64.exe"
 if (-not (Test-Path -LiteralPath $setup)) { throw "Expected installer not found." }
-$zip = Join-Path $dist "KANACHIN-NicoLive-Multi-Viewer-v0.1.1-win64.zip"
+$zip = Join-Path $dist "KANACHIN-NicoLive-Multi-Viewer-v0.1.2-win64.zip"
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 Get-FileHash -Algorithm SHA256 $setup,$zip | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content -Encoding ascii (Join-Path $dist "SHA256SUMS.txt")
 Write-Host "Completed: $setup"

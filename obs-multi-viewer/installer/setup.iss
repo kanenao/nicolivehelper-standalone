@@ -1,4 +1,4 @@
-﻿#define AppVersion "0.1.1"
+﻿#define AppVersion "0.1.2"
 [Setup]
 AppId={{6FCA76EC-55C2-4BA4-AC54-C2B890176060}
 AppName=KANACHIN NicoLive Multi Viewer
@@ -89,15 +89,15 @@ begin
     MsgBox('OBS Studio のバージョンを確認できません。', mbError, MB_OK); Exit;
   end;
   Major := StrToIntDef(Copy(V, 1, Pos('.', V) - 1), 0);
-  if Major < 31 then begin
-    MsgBox('OBS Studio 31 以上が必要です。', mbError, MB_OK); Exit;
+  if Major < 33 then begin
+    MsgBox('OBS Studio 33 以上が必要です。', mbError, MB_OK); Exit;
   end;
   ModernLayout := Major >= 34;
   if FileExists(AddBackslash(ObsPage.Values[0]) + 'obs-plugins\64bit\kanachin-nicolive.dll') then begin
     MsgBox('旧手動導入版のDLLが見つかりました。OBSを終了し、旧版の kanachin-nicolive.dll のみを移動してから再実行してください。', mbError, MB_OK); Exit;
   end;
-  if Copy(V,1,6) <> '31.1.1' then
-    if MsgBox('開発基準は OBS 31.1.1 です。検出されたバージョン: ' + V + #13#10 + 'このバージョンの互換性は未検証です。続行しますか？', mbConfirmation, MB_YESNO) <> IDYES then Exit;
+  if Copy(V,1,6) <> '33.0.3' then
+    if MsgBox('開発基準は OBS 33.0.3 です。検出されたバージョン: ' + V + #13#10 + 'このバージョンの互換性は未検証です。続行しますか？', mbConfirmation, MB_YESNO) <> IDYES then Exit;
   ObsValidated := True;
   Result := True;
 end;

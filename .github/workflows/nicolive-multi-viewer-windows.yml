@@ -35,7 +35,7 @@ jobs:
         run: ./build-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: KANACHIN-NicoLive-Multi-Viewer-v0.1.1-Windows-x64
+          name: KANACHIN-NicoLive-Multi-Viewer-v0.1.2-Windows-x64
           path: |
             obs-multi-viewer/dist/*.exe
             obs-multi-viewer/dist/*.zip
